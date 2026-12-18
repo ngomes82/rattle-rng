@@ -1,0 +1,86 @@
+//! Seeded, random-access words for deterministic simulation.
+//! Positions come first. Every input bit pattern is valid, including zero.
+//! For sequential single draws, let the caller track the next position.
+
+mod samples;
+pub use samples::{fill32, fill64, partition, sample_f32, sample_f64, unit_f32, unit_f64};
+
+// SquirrelNoise5, Squirrel Eiserloh (CC BY 3.0 US). Ported to explicit
+// wrapping arithmetic and split into address and output steps. See NOTICE.md.
+#[inline]
+#[total]
+fn start32(position: u32, seed: u32) -> u32
+    ensures { result ≡ specs.start32 position seed }
+{
+    position.wrapping_mul(0xd2a8_0a3f).wrapping_add(seed)
+}
+
+#[inline]
+#[total]
+fn mix32(x: u32) -> u32
+    ensures { result ≡ specs.mix32 x }
+{
+    let a = (x ^ (x >> 9)).wrapping_add(0xa884_f197);
+    let b = (a ^ (a >> 11)).wrapping_mul(0x6c73_6f4b);
+    let c = (b ^ (b >> 13)).wrapping_add(0xb79f_3abb);
+    let d = (c ^ (c >> 15)).wrapping_mul(0x1b56_c4f5);
+    d ^ (d >> 17)
+}
+
+/// SquirrelNoise5. Pass the bit pattern of a signed C++ position as u32.
+#[inline]
+#[total]
+pub fn noise32(position: u32, seed: u32) -> u32
+    ensures { result ≡ specs.noise32 position seed }
+{
+    mix32(start32(position, seed))
+}
+
+// Fixed-increment SplitMix64, Sebastiano Vigna. The original increments
+// before mixing. Position zero therefore uses seed + gamma, not seed.
+#[inline]
+#[total]
+fn start64(position: u64, seed: u64) -> u64
+    ensures { result ≡ specs.start64 position seed }
+{
+    position.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(seed)
+}
+
+#[inline]
+#[total]
+fn mix64(x: u64) -> u64
+    ensures { result ≡ specs.mix64 x }
+{
+    let a = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let b = (a ^ (a >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    b ^ (b >> 31)
+}
+
+/// The (position + 1)th word emitted by a SplitMix64 stream starting at seed.
+#[inline]
+#[total]
+pub fn noise64(position: u64, seed: u64) -> u64
+    ensures { result ≡ specs.noise64 position seed }
+{
+    mix64(start64(position, seed))
+}
+
+/// Exact integer numerator on the f32 grid, with denominator 2^24.
+#[inline]
+#[total]
+pub fn numerator24(word: u32) -> u32
+    ensures value { result ≡ word / 256 }
+    ensures bound { result < 16777216 }
+{
+    word >> 8
+}
+
+/// Exact integer numerator on the f64 grid, with denominator 2^53.
+#[inline]
+#[total]
+pub fn numerator53(word: u64) -> u64
+    ensures value { result ≡ word / 2048 }
+    ensures bound { result < 9007199254740992 }
+{
+    word >> 11
+}

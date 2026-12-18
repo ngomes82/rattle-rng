@@ -1,0 +1,6 @@
+-- This project is independent of the compiler. The check script supplies
+-- Spec.antt directly from the Rattle library's specs/Lib.antt.
+pub mod Spec
+pub mod Permutation
+pub mod Replay
+pub mod Partition

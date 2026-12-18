@@ -1,0 +1,40 @@
+-- Natural-number specification of the unsigned word operations.
+-- SquirrelNoise5 by Squirrel Eiserloh, adapted to AnTT under CC BY 3.0 US.
+-- SplitMix64 by Sebastiano Vigna, adapted for zero-based indexing. See NOTICE.md.
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+
+abbrev pub add : ℕ → ℕ → ℕ → ℕ
+add m c x = (x + c) % m
+
+abbrev pub mul : ℕ → ℕ → ℕ → ℕ
+mul m c x = x * c % m
+
+abbrev pub fold_bits : ℕ → ℕ → ℕ
+fold_bits k x = bit_xor x (x / 2 ^ k)
+
+abbrev pub start32 : ℕ → ℕ → ℕ
+start32 p seed = add (2 ^ 32) seed (mul (2 ^ 32) 0xd2a80a3f p)
+
+abbrev pub mix32 : ℕ → ℕ
+mix32 x =
+  let a = add (2 ^ 32) 0xa884f197 (fold_bits 9 x) in
+  let b = mul (2 ^ 32) 0x6c736f4b (fold_bits 11 a) in
+  let c = add (2 ^ 32) 0xb79f3abb (fold_bits 13 b) in
+  let d = mul (2 ^ 32) 0x1b56c4f5 (fold_bits 15 c) in
+  fold_bits 17 d
+
+abbrev pub noise32 : ℕ → ℕ → ℕ
+noise32 p seed = mix32 (start32 p seed)
+
+abbrev pub start64 : ℕ → ℕ → ℕ
+start64 p seed =
+  add (2 ^ 64) seed (mul (2 ^ 64) 0x9e3779b97f4a7c15 (add (2 ^ 64) 1 p))
+
+abbrev pub mix64 : ℕ → ℕ
+mix64 x =
+  let a = mul (2 ^ 64) 0xbf58476d1ce4e5b9 (fold_bits 30 x) in
+  let b = mul (2 ^ 64) 0x94d049bb133111eb (fold_bits 27 a) in
+  fold_bits 31 b
+
+abbrev pub noise64 : ℕ → ℕ → ℕ
+noise64 p seed = mix64 (start64 p seed)

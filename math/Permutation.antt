@@ -1,0 +1,114 @@
+-- Construct a two-sided inverse for each word permutation, at every valid seed.
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use
+    bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left,
+    two-pow-le-two-pow
+from native.Nat use
+    add-mod_right, add_assoc, div-div-eq-div-mul, div-eq_of_lt, div-le_self, lt_of_le_of_lt,
+    lt_of_lt_of_le, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-mod-mod, mul-one, mul_assoc,
+    mul_comm, pow-add
+from RngMath.Spec use add, fold_bits, mix32, mix64, mul, noise32, noise64
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub record Perm (m : ℕ) (f : ℕ → ℕ) : Type 0 where
+  pub back : ℕ → ℕ
+  pub closed : (x : ℕ) → x < m → f x < m
+  pub bounded : (x : ℕ) → x < m → back x < m
+  pub left : (x : ℕ) → x < m → back (f x) ≡ x
+  pub right : (x : ℕ) → x < m → f (back x) ≡ x
+
+compose : {m : ℕ} {f g : ℕ → ℕ} → Perm m f → Perm m g → Perm m (λ x. g (f x))
+compose {m} {f} {g} p q = record {
+  back = λ x. p.back (q.back x);
+  closed = λ x h. q.closed (f x) (p.closed x h);
+  bounded = λ x h. p.bounded (q.back x) (q.bounded x h);
+  left = λ x h. ap p.back (q.left (f x) (p.closed x h)) ∙ p.left x h;
+  right = λ x h. ap g (p.right (q.back x) (q.bounded x h)) ∙ q.right x h;
+}
+
+undo_add : (m a b x : ℕ) → a + b ≡ m → x < m → add m b (add m a x) ≡ x
+undo_add m a b x e h =
+  mod-add-mod (x + a) m b
+  ∙ ap (λ y. y % m) (add_assoc x a b ∙ ap (λ y. x + y) e)
+  ∙ add-mod_right x m ∙ mod-eq_of_lt h
+
+plus : (m a : ℕ) → 0 < m → a < m → Perm m (add m a)
+plus m a pos small = record {
+  back = add m (m - a);
+  closed = λ x _. mod-lt (x + a) pos;
+  bounded = λ x _. mod-lt (x + (m - a)) pos;
+  left = λ x h. undo_add m a (m - a) x omega h;
+  right = λ x h. undo_add m (m - a) a x omega h;
+}
+
+undo_mul : (m a b x : ℕ) → a * b % m ≡ 1 → x < m → mul m b (mul m a x) ≡ x
+undo_mul m a b x e h =
+  mod-mul-mod (x * a) b m ∙ ap (λ y. y % m) (mul_assoc x a b)
+  ∙ sym (mul-mod-mod x (a * b) m)
+  ∙ ap (λ y. x * y % m) e ∙ ap (λ y. y % m) (mul-one x) ∙ mod-eq_of_lt h
+
+times : (m a b : ℕ) → 0 < m → a * b % m ≡ 1 → Perm m (mul m a)
+times m a b pos e = record {
+  back = mul m b;
+  closed = λ x _. mod-lt (x * a) pos;
+  bounded = λ x _. mod-lt (x * b) pos;
+  left = λ x h. undo_mul m a b x e h;
+  right = λ x h. undo_mul m b a x (ap (λ y. y % m) (mul_comm b a) ∙ e) h;
+}
+
+-- Two applications of x XOR (x >> k) double the shift distance.
+twice : (k x : ℕ) → fold_bits k (fold_bits k x) ≡ fold_bits (k + k) x
+twice k x =
+  let y = x / 2 ^ k in
+  ap (bit_xor (bit_xor x y)) (bit_xor-div-two-pow k x y)
+  ∙ bit_xor_assoc x y (bit_xor y (y / 2 ^ k))
+  ∙ ap (bit_xor x) (bit_xor_cancel_left y (y / 2 ^ k)
+                      ∙ div-div-eq-div-mul x (2 ^ k) (2 ^ k)
+                      ∙ ap (λ t. x / t) (sym (pow-add 2 k k)))
+
+-- Every shift used here satisfies 4*k >= width, so the fourth power is identity.
+four : (w k x : ℕ) → w ≤ (k + k) + (k + k) → x < 2 ^ w →
+  fold_bits k (fold_bits k (fold_bits k (fold_bits k x))) ≡ x
+four w k x big h =
+  twice k (fold_bits k (fold_bits k x)) ∙ ap (fold_bits (k + k)) (twice k x)
+  ∙ twice (k + k) x
+  ∙ ap (bit_xor x) (div-eq_of_lt (lt_of_lt_of_le h (two-pow-le-two-pow w _ big)))
+  ∙ bit_xor-zero x
+
+fits : (w k x : ℕ) → x < 2 ^ w → fold_bits k x < 2 ^ w
+fits w k x h = bit_xor-lt-two-pow w x (x / 2 ^ k) h (lt_of_le_of_lt (div-le_self x (2 ^ k)) h)
+
+shift : (w k : ℕ) → w ≤ (k + k) + (k + k) → Perm (2 ^ w) (fold_bits k)
+shift w k big = record {
+  back = λ x. fold_bits k (fold_bits k (fold_bits k x));
+  closed = fits w k;
+  bounded = λ x h. fits w k _ (fits w k _ (fits w k x h));
+  left = λ x h. four w k x big h;
+  right = λ x h. four w k x big h;
+}
+
+-- The numerical certificates for multiplication are checked by reduction.
+mixer32 : Perm (2 ^ 32) mix32
+mixer32 =
+  let a = compose (shift 32 9 omega) (plus (2 ^ 32) 0xa884f197 omega omega) in
+  let b = compose (shift 32 11 omega) (times (2 ^ 32) 0x6c736f4b 0xcf3c2263 omega refl) in
+  let c = compose (shift 32 13 omega) (plus (2 ^ 32) 0xb79f3abb omega omega) in
+  let d = compose (shift 32 15 omega) (times (2 ^ 32) 0x1b56c4f5 0x28e0c75d omega refl) in
+  compose (compose a b) (compose c (compose d (shift 32 17 omega)))
+
+mixer64 : Perm (2 ^ 64) mix64
+mixer64 =
+  let a = compose (shift 64 30 omega) (times (2 ^ 64) 0xbf58476d1ce4e5b9 0x96de1b173f119089 omega refl) in
+  let b = compose (shift 64 27 omega) (times (2 ^ 64) 0x94d049bb133111eb 0x319642b2d24d8ec3 omega refl) in
+  compose a (compose b (shift 64 31 omega))
+
+pub permutation32 : (s : ℕ) → s < 2 ^ 32 → Perm (2 ^ 32) (λ p. noise32 p s)
+permutation32 s h =
+  let a = times (2 ^ 32) 0xd2a80a3f 0xa30ae5bf omega refl in
+  compose a (compose (plus (2 ^ 32) s omega h) mixer32)
+
+pub permutation64 : (s : ℕ) → s < 2 ^ 64 → Perm (2 ^ 64) (λ p. noise64 p s)
+permutation64 s h =
+  let a = plus (2 ^ 64) 1 omega omega in
+  let b = times (2 ^ 64) 0x9e3779b97f4a7c15 0xf1de83e19937733d omega refl in
+  compose (compose a b) (compose (plus (2 ^ 64) s omega h) mixer64)

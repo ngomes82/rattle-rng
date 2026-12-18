@@ -1,0 +1,46 @@
+-- The half-open slice owned by k is [cut n w k, cut n w (k+1)).
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use
+    div-mul-le_self, le-div_iff_mul-le, le_trans, mul-div_cancel, mul-le-mul, mul-le-mul_left,
+    mul-zero, zero-div
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+abbrev pub cut : ℕ → ℕ → ℕ → ℕ
+cut n w k = n * k / w
+
+pub first : (n w : ℕ) → cut n w 0 ≡ 0
+first n w = ap (λ x. x / w) (mul-zero n) ∙ zero-div w
+
+pub last : (n w : ℕ) → 0 < w → cut n w w ≡ n
+last n w pos = mul-div_cancel n pos
+
+pub ordered : (n w i j : ℕ) → 0 < w → i ≤ j → cut n w i ≤ cut n w j
+ordered n w i j pos h =
+  (le-div_iff_mul-le pos).1 (le_trans (div-mul-le_self (n * i) w) (mul-le-mul_left n h))
+
+pub disjoint : (n w i j : ℕ) → 0 < w → i < j → cut n w (i + 1) ≤ cut n w j
+disjoint n w i j pos h = ordered n w (i + 1) j pos omega
+
+-- A sample lies in some interval. This also handles empty intervals when w > n.
+locate : (n w x k : ℕ) → x < cut n w k →
+  (j : ℕ) × (j < k) × (cut n w j ≤ x) × (x < cut n w (j + 1))
+locate n w x zero h = absurd (omega (first n w))
+locate n w x (suc k) h =
+  let cases : (x < cut n w k) ⊎ (cut n w k ≤ x) = omega in
+  elim cases [
+    inl earlier ↦
+      let t = locate n w x k earlier in
+      (t.0, omega t.1, t.2, t.3)
+  | inr here ↦ (k, omega, here, grind)
+  ]
+
+pub covers : (n w x : ℕ) → 0 < w → x < n →
+  (j : ℕ) × (j < w) × (cut n w j ≤ x) × (x < cut n w (j + 1))
+covers n w x pos h = locate n w x w (omega (last n w pos))
+
+pub product_fits : (n k : ℕ) → n < 2 ^ 64 → k < 2 ^ 32 → n * k < 2 ^ 96
+product_fits n k small low =
+  let bn : n ≤ (2 ^ 64 - 1) = omega in
+  let bk : k ≤ (2 ^ 32 - 1) = omega in
+  omega (mul-le-mul bn bk)
