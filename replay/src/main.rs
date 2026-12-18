@@ -1,6 +1,6 @@
 // Run this same program under Rattle and with the native compatibility test.
 use rattle_rng::{
-    fill32, fill64, noise32, noise64, partition, sample_f32, sample_f64, unit_f32, unit_f64,
+    Rng32, Rng64, noise32, noise64, partition, sample_f32, sample_f64, unit_f32, unit_f64,
 };
 use std::thread;
 
@@ -11,6 +11,22 @@ fn vector(position: u64, seed: u64) {
     let long = noise64(position, seed);
     let single = sample_f32(p, s).to_bits();
     let double = sample_f64(position, seed).to_bits();
+    let mut a = Rng32::new(s);
+    let mut b = Rng64::new(seed);
+    a.skip(p);
+    b.skip(position);
+    assert_eq!(a.at(p), short);
+    assert_eq!(b.at(position), long);
+    assert_eq!(a.next_u32(), short);
+    assert_eq!(b.next_u64(), long);
+    assert_eq!(a.position(), p.wrapping_add(1));
+    assert_eq!(b.position(), position.wrapping_add(1));
+    a.seek(p);
+    b.seek(position);
+    assert_eq!(a.next_f32().to_bits(), single);
+    assert_eq!(b.next_f64().to_bits(), double);
+    assert_eq!(a.position(), p.wrapping_add(1));
+    assert_eq!(b.position(), position.wrapping_add(1));
     println!("{position},{seed},{short},{single},{long},{double}");
 }
 
@@ -34,8 +50,15 @@ fn replay(count: usize, workers: u32, first: u64, seed: u64) {
             if len > 0 {
                 let at = first.wrapping_add(lo);
                 scope.spawn(move || {
-                    fill32(at as u32, seed as u32, short);
-                    fill64(at, seed, long);
+                    let mut a = Rng32::new(seed as u32);
+                    let mut b = Rng64::new(seed);
+                    a.seek(at as u32);
+                    b.seek(at);
+                    a.fill(short);
+                    b.fill(long);
+                    let end = first.wrapping_add(hi);
+                    assert_eq!(a.position(), end as u32);
+                    assert_eq!(b.position(), end);
                 });
             }
         }

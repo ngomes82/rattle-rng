@@ -82,3 +82,62 @@ fn a_million_draws_in_reverse_block_order() {
         }
     }
 }
+
+#[test]
+fn saved_cursors_reproduce_mixed_draws_and_wraparound() {
+    for seed in [0u64, 42, 0xa55a_1234_6789_abcd, u64::MAX] {
+        let mut a = Rng32::new(seed as u32);
+        let mut b = Rng64::new(seed);
+        assert_eq!((a.position(), b.position()), (0, 0));
+        a.seek(u32::MAX - 1);
+        b.seek(u64::MAX - 1);
+        let snapshot32 = (a.seed(), a.position());
+        let snapshot64 = (b.seed(), b.position());
+        assert_eq!(a.at(29), noise32(29, seed as u32));
+        assert_eq!(b.at(29), noise64(29, seed));
+        a.fill(&mut []);
+        b.fill(&mut []);
+        assert_eq!(a.next_u32(), noise32(u32::MAX - 1, seed as u32));
+        assert_eq!(b.next_u64(), noise64(u64::MAX - 1, seed));
+        assert_eq!(a.next_f32(), sample_f32(u32::MAX, seed as u32));
+        assert_eq!(b.next_f64(), sample_f64(u64::MAX, seed));
+        assert_eq!((a.position(), b.position()), (0, 0));
+        let mut block32 = [0u32; 17];
+        let mut block64 = [0u64; 17];
+        a.fill(&mut block32);
+        b.fill(&mut block64);
+        assert_eq!((a.position(), b.position()), (17, 17));
+        let mut restored_a = Rng32::new(snapshot32.0);
+        let mut restored_b = Rng64::new(snapshot64.0);
+        restored_a.seek(snapshot32.1);
+        restored_b.seek(snapshot64.1);
+        restored_a.skip(2);
+        restored_b.skip(2);
+        for i in 0..17 {
+            assert_eq!(restored_a.next_u32(), block32[i]);
+            assert_eq!(restored_b.next_u64(), block64[i]);
+        }
+        assert_eq!(restored_a.next_u32(), a.next_u32());
+        assert_eq!(restored_b.next_u64(), b.next_u64());
+    }
+}
+
+#[test]
+fn two_skips_equal_wrapping_their_sum() {
+    for (a, b) in [(0u64, 0u64), (129, 1), (u32::MAX as u64, 3), (u64::MAX, 56)] {
+        let mut short = Rng32::new(9);
+        let mut long = Rng64::new(9);
+        short.seek(23);
+        long.seek(23);
+        short.skip(a as u32);
+        short.skip(b as u32);
+        long.skip(a);
+        long.skip(b);
+        let sum = a.wrapping_add(b);
+        let expected = 23u64.wrapping_add(sum);
+        assert_eq!(short.position(), expected as u32);
+        assert_eq!(long.position(), expected);
+        assert_eq!(short.next_u32(), noise32(expected as u32, 9));
+        assert_eq!(long.next_u64(), noise64(expected, 9));
+    }
+}

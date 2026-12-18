@@ -54,7 +54,8 @@ def native(work, expected, cpp):
     code = (ROOT / "src/lib.rt").read_text(encoding="utf-8").splitlines()
     runtime = [line for line in code if line != "#[total]" and not line.startswith("    ensures ")]
     (work / "lib.rs").write_text("\n".join(runtime) + "\n", encoding="utf-8")
-    shutil.copyfile(ROOT / "src/samples.rs", work / "samples.rs")
+    for module in (ROOT / "src").glob("*.rs"):
+        shutil.copyfile(module, work / module.name)
     rustc = ["rustc", "--edition=2024", "-O", "-C", "overflow-checks=yes", "-D", "warnings"]
     lib = work / "librattle_rng.rlib"
     subprocess.run([*rustc, "--crate-name", "rattle_rng", "--crate-type=lib",

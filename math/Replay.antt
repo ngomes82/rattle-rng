@@ -1,6 +1,6 @@
 -- The recurrence used by fill32 and fill64 can begin at any position.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from native.Nat use add-mul, mod-add-mod, mod-mul-mod, suc-mul
+from native.Nat use add-mod-mod, add-mul, add_assoc, mod-add-mod, mod-mul-mod, suc-mul
 from RngMath.Spec use add, mix32, mix64, noise32, noise64, start32, start64
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
@@ -71,3 +71,17 @@ chunk64 base lo i s inside =
   replay64 ((base + lo) % 2 ^ 64) s (i - lo)
   ∙ ap (λ p. noise64 p s) (mod-add-mod (base + lo) (2 ^ 64) (i - lo)
       ∙ ap (λ n. n % 2 ^ 64) omega)
+
+-- Saving a position and resuming with two skips must match a single skip,
+-- even when the count itself wraps. The cursor points to the next draw.
+pub skip_twice : (m p a b : ℕ) → add m b (add m a p) ≡ add m (add m b a) p
+skip_twice m p a b =
+  mod-add-mod (p + a) m b ∙ ap (λ x. x % m) (add_assoc p a b) ∙ sym (add-mod-mod p (a + b) m)
+
+pub skip32 : (p s a b : ℕ) →
+  noise32 (add (2 ^ 32) b (add (2 ^ 32) a p)) s ≡ noise32 (add (2 ^ 32) (add (2 ^ 32) b a) p) s
+skip32 p s a b = ap (λ x. noise32 x s) (skip_twice (2 ^ 32) p a b)
+
+pub skip64 : (p s a b : ℕ) →
+  noise64 (add (2 ^ 64) b (add (2 ^ 64) a p)) s ≡ noise64 (add (2 ^ 64) (add (2 ^ 64) b a) p) s
+skip64 p s a b = ap (λ x. noise64 x s) (skip_twice (2 ^ 64) p a b)

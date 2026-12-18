@@ -1,9 +1,11 @@
 //! Seeded, random-access words for deterministic simulation.
 //! Positions come first. Every input bit pattern is valid, including zero.
-//! For sequential single draws, let the caller track the next position.
+//! Use Rng32 and Rng64 for sequential draws, or address each word directly.
 
 mod samples;
+mod stream;
 pub use samples::{fill32, fill64, partition, sample_f32, sample_f64, unit_f32, unit_f64};
+pub use stream::{Rng32, Rng64};
 
 // SquirrelNoise5, Squirrel Eiserloh (CC BY 3.0 US). Ported to explicit
 // wrapping arithmetic and split into address and output steps. See NOTICE.md.
@@ -63,6 +65,46 @@ pub fn noise64(position: u64, seed: u64) -> u64
     ensures { result ≡ specs.noise64 position seed }
 {
     mix64(start64(position, seed))
+}
+
+// Cursor positions always designate the next word. Skipping is independent
+// of the mixer and takes one wrapping add, even across the cycle boundary.
+#[inline]
+#[total]
+fn skip32(position: &mut u32, count: u32)
+    ensures { position.new ≡ (position.old + count) % 2 ^ 32 }
+{
+    *position = (*position).wrapping_add(count);
+}
+
+#[inline]
+#[total]
+fn skip64(position: &mut u64, count: u64)
+    ensures { position.new ≡ (position.old + count) % 2 ^ 64 }
+{
+    *position = (*position).wrapping_add(count);
+}
+
+#[inline]
+#[total]
+fn draw32(position: &mut u32, seed: u32) -> u32
+    ensures value { result ≡ specs.noise32 position.old seed }
+    ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 32 }
+{
+    let word = noise32(*position, seed);
+    skip32(position, 1);
+    word
+}
+
+#[inline]
+#[total]
+fn draw64(position: &mut u64, seed: u64) -> u64
+    ensures value { result ≡ specs.noise64 position.old seed }
+    ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 64 }
+{
+    let word = noise64(*position, seed);
+    skip64(position, 1);
+    word
 }
 
 /// Exact integer numerator on the f32 grid, with denominator 2^24.
