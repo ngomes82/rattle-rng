@@ -1,0 +1,21 @@
+services:
+  rattle:
+    image: "${RATTLE_IMAGE:-rattle-candidate:0.1}"
+    pull_policy: never
+    platform: linux/amd64
+    working_dir: /opt/rattle/rattle
+    # Mount just the crate and its tests, keeping the host Git directory private.
+    volumes:
+      - ./BUILD.bazel:/opt/rattle/rattle/rattle_rng/BUILD.bazel:ro
+      - ./src:/opt/rattle/rattle/rattle_rng/src:ro
+      - ./specs:/opt/rattle/rattle/rattle_rng/specs:ro
+      - ./proofs:/opt/rattle/rattle/rattle_rng/proofs:ro
+      - ./math:/opt/rattle/rattle/rattle_rng/math:ro
+      - ./replay:/opt/rattle/rattle/rattle_rng/replay:ro
+      - ./tests:/opt/rattle/rattle/rattle_rng/tests:ro
+      - ./scripts:/opt/rattle/rattle/rattle_rng/scripts:ro
+      - bazel-cache:/home/ubuntu/.cache
+    command: ["python3", "-B", "rattle_rng/scripts/check.py", "--rattle"]
+
+volumes:
+  bazel-cache:
