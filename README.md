@@ -1,6 +1,6 @@
 # rattle-rng
 
-Generate deterministic simulation data in Rattle. Give every worker the same world seed and a range of **global positions**. A lookup, a sequential cursor and a batch fill produce identical words at the same position. No shared RNG state or locks are required.
+Generate deterministic simulation data in [Rattle](https://github.com/anthropics/rattle). Give every worker the same world seed and a range of **global positions**. A lookup, a sequential cursor and a batch fill produce identical words at the same position. No shared RNG state or locks are required.
 
 For new simulations use `SplitMix::new(seed)`. It derives one starting value and one odd increment using OpenJDK's first `SplittableRandom.split()` operation. The initialization cost is paid once per stream. Both output widths use a 64-bit seed and a 64-bit position. The [portable kernel](#32-bit-arithmetic) uses only 32-bit integer operations.
 
