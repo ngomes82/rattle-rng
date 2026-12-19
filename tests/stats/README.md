@@ -25,6 +25,10 @@ Rabbit's MultinomialBitsOver counts repeated 38-bit sliding windows within seven
 
 ## Seed-zero batteries
 
+### Split
+
+SmallCrush passed all 15 statistics on 226,980,460 consecutive words. [PractRand 0.94](results/split-practrand.csv) reported no anomalies at all nine checkpoints through 32 GiB, with 251 test results at the largest checkpoint. The four-seed table includes the additional Rabbit and Alphabit results. The split-stream Crush, BigCrush and Dieharder runs were incomplete at the preview 3 cutoff. The full results below apply only to the root.
+
 ### Root
 
 | Battery | Input | Result |
