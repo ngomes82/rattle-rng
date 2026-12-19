@@ -61,7 +61,7 @@ Put the chunk at its original offset when collecting results. Changing worker co
 
 ## 32-bit arithmetic
 
-Pass each position and seed as a pair of `u32` words in `(low, high)` order. This order is independent of CPU byte order. The portable implementation handles key initialization, direct sampling and batches without a native 64-bit multiply.
+Pass each position and seed as a pair of `u32` words in `(low, high)` order. This order is independent of CPU byte order. The portable implementation handles key initialization, direct sampling, sequential cursors and batches with only 32-bit arithmetic. The cursor API uses pairs for positions and skip counts.
 
 ```rust
 use rattle_rng::{SplitMix, portable32};
@@ -71,6 +71,10 @@ assert_eq!(key.noise32((17, 1)), SplitMix::new(42).noise32((1u64 << 32) + 17));
 let mut out = [0u32; 8];
 key.fill32((u32::MAX, 0), &mut out);
 assert_eq!(out[1], key.noise32((0, 1)));
+let mut cursor = key.rng32((u32::MAX, 0));
+assert_eq!(cursor.next_u32(), out[0]);
+assert_eq!(cursor.position(), (0, 1));
+assert_eq!(cursor.next_f32(), key.sample_f32((0, 1)));
 ```
 
 The standard cursors also work in the emulated i686 Rust compatibility build. The pinned Rattle compiler targets x86-64 Linux.

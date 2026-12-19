@@ -36,6 +36,11 @@ fn vector(position: u64, seed: u64) {
     let y = key.noise64(position);
     let f = key.rng32(position).next_f32().to_bits();
     let d = key.rng64(position).next_f64().to_bits();
+    let mut cursor = worker.rng32((0, 0));
+    cursor.skip(p);
+    assert_eq!(cursor.next_u32(), x);
+    cursor.seek(p);
+    assert_eq!(cursor.next_f32().to_bits(), f);
     assert_eq!(worker.noise32(p), x);
     assert_eq!(worker.sample_f32(p).to_bits(), f);
     println!("{position},{seed},{short},{single},{long},{double},{x},{f},{y},{d}");
@@ -99,7 +104,9 @@ fn main() {
             replay(count, workers, first, SplitMix::root(seed));
         }
     }
-    println!("position,seed,u32,f32_bits,u64,f64_bits,split_u32,split_f32_bits,split_u64,split_f64_bits");
+    println!(
+        "position,seed,u32,f32_bits,u64,f64_bits,split_u32,split_f32_bits,split_u64,split_f64_bits"
+    );
     for seed in [0u64, 1, 42, 0xd2a8_0a3f, 0xfedc_ba98_7654_3210, u64::MAX] {
         for p in [
             0u64,

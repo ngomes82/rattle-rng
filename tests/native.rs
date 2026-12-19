@@ -245,3 +245,43 @@ fn split_seed_and_address_use_both_halves() {
         assert_eq!(kernel.sample_f32(parts(p)), key.sample_f32(p));
     }
 }
+
+#[test]
+fn pair_only_cursors_match_through_carry_skip_and_restore() {
+    for seed in [0u64, 1, 42, 1 << 63, u64::MAX] {
+        for (wide, pair) in [
+            (SplitMix::new(seed), portable32::SplitMix::new(parts(seed))),
+            (
+                SplitMix::root(seed),
+                portable32::SplitMix::root(parts(seed)),
+            ),
+        ] {
+            let mut cursor = pair.rng32((0, 0));
+            assert_eq!(cursor.seed(), parts(seed));
+            for first in [0, (1 << 32) - 2, 1 << 63, u64::MAX - 1] {
+                cursor.seek(parts(first));
+                cursor.fill(&mut []);
+                assert_eq!(cursor.at((2, 4)), wide.noise32(2 + (4 << 32)));
+                assert_eq!(cursor.position(), parts(first));
+                let mut reference = wide.rng32(first);
+                assert_eq!(cursor.next_u32(), reference.next_u32());
+                assert_eq!(cursor.next_f32().to_bits(), reference.next_f32().to_bits());
+                let mut restored = cursor.stream().rng32(cursor.position());
+                for skip in [0, 1, (1 << 32) + 3, u64::MAX] {
+                    reference.skip(skip);
+                    restored.skip(parts(skip));
+                    let mut batch = [0u32; 15];
+                    restored.fill(&mut batch);
+                    for word in batch {
+                        assert_eq!(word, reference.next_u32());
+                    }
+                    assert_eq!(restored.position(), parts(reference.position()));
+                }
+            }
+        }
+        assert_eq!(
+            portable32::Rng32::new(parts(seed)).next_u32(),
+            noise32(0, seed)
+        );
+    }
+}

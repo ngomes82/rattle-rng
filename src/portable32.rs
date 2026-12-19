@@ -68,6 +68,7 @@ fn mix_gamma(x: Pair) -> Pair {
 /// The same stream parameters as crate::SplitMix, computed in u32 arithmetic.
 #[derive(Clone, Copy)]
 pub struct SplitMix {
+    seed: Pair,
     origin: Pair,
     step: Pair,
 }
@@ -76,6 +77,7 @@ impl SplitMix {
     pub fn new(seed: Pair) -> Self {
         let first = add(seed, GAMMA);
         Self {
+            seed,
             origin: mix64(first),
             step: mix_gamma(add(first, GAMMA)),
         }
@@ -83,9 +85,14 @@ impl SplitMix {
 
     pub fn root(seed: Pair) -> Self {
         Self {
+            seed,
             origin: seed,
             step: GAMMA,
         }
+    }
+
+    pub fn seed(&self) -> Pair {
+        self.seed
     }
 
     fn start(&self, position: Pair) -> Pair {
@@ -101,10 +108,75 @@ impl SplitMix {
     }
 
     pub fn fill32(&self, first: Pair, out: &mut [u32]) {
-        let mut state = self.start(first);
+        self.rng32(first).fill(out);
+    }
+
+    pub fn rng32(&self, position: Pair) -> Rng32 {
+        Rng32 {
+            stream: *self,
+            position,
+            counter: self.start(position),
+        }
+    }
+}
+
+/// The next counter is cached to avoid a pair multiplication per draw.
+/// The stream and position alone suffice to resume.
+pub struct Rng32 {
+    stream: SplitMix,
+    position: Pair,
+    counter: Pair,
+}
+
+impl Rng32 {
+    /// Fixed-increment root. Use SplitMix::new(seed).rng32((0, 0)) for a child.
+    pub fn new(seed: Pair) -> Self {
+        Self::from_position(seed, (0, 0))
+    }
+
+    pub fn from_position(seed: Pair, position: Pair) -> Self {
+        SplitMix::root(seed).rng32(position)
+    }
+
+    pub fn seed(&self) -> Pair {
+        self.stream.seed()
+    }
+
+    pub fn stream(&self) -> SplitMix {
+        self.stream
+    }
+
+    pub fn position(&self) -> Pair {
+        self.position
+    }
+
+    pub fn at(&self, position: Pair) -> u32 {
+        self.stream.noise32(position)
+    }
+
+    pub fn seek(&mut self, position: Pair) {
+        self.position = position;
+        self.counter = self.stream.start(position);
+    }
+
+    pub fn skip(&mut self, count: Pair) {
+        self.seek(add(self.position, count));
+    }
+
+    pub fn next_u32(&mut self) -> u32 {
+        let word = mix(self.counter);
+        self.counter = add(self.counter, self.stream.step);
+        self.position = add(self.position, (1, 0));
+        word
+    }
+
+    pub fn next_f32(&mut self) -> f32 {
+        crate::unit_f32(self.next_u32())
+    }
+
+    pub fn fill(&mut self, out: &mut [u32]) {
         for word in out.iter_mut() {
-            *word = mix(state);
-            state = add(state, self.step);
+            *word = self.next_u32();
         }
     }
 }
