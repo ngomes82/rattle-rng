@@ -184,3 +184,64 @@ fn two_u32_words_match_the_full_counter() {
         assert_eq!(portable32::noise32(parts(p), parts(s)), noise32(p, s));
     }
 }
+
+#[test]
+fn split_key_survives_retry_partition_and_wrap() {
+    // The first child of java.util.SplittableRandom(0).
+    let first = SplitMix::new(0);
+    assert_eq!(first.noise32(0), 0xffab5127);
+    assert_eq!(first.noise32(1), 0xf426956c);
+    assert_eq!(first.noise32(2), 0x3477c71d);
+    let base = u64::MAX - 237;
+    for seed in [0, 1, 42, 1 << 32, 1 << 63, u64::MAX] {
+        let key = SplitMix::new(seed);
+        let mut a = key.rng32(0);
+        let mut b = key.rng64(0);
+        a.seek(base);
+        b.skip(base);
+        assert_eq!((a.seed(), b.seed()), (seed, seed));
+        let mut restored = SplitMix::new(a.seed()).rng32(a.position());
+        let mut restored64 = b.stream().rng64(b.position());
+        let mut ints = [0u32; 1003];
+        let mut longs = [0u64; 1003];
+        let mut pairs = [0u32; 1003];
+        for k in (0..11).rev() {
+            let (lo, hi) = partition(1003, k, 11).unwrap();
+            let r = lo as usize..hi as usize;
+            let p = base.wrapping_add(lo);
+            // Re-derive the stream on each worker. Retry chunk 5.
+            let worker = SplitMix::new(seed);
+            worker.fill32(p, &mut ints[r.clone()]);
+            worker.fill64(p, &mut longs[r.clone()]);
+            portable32::SplitMix::new(parts(seed)).fill32(parts(p), &mut pairs[r.clone()]);
+            if k == 5 {
+                worker.rng32(p).fill(&mut ints[r.clone()]);
+                worker.rng64(p).fill(&mut longs[r]);
+            }
+        }
+        assert_eq!(pairs, ints);
+        for j in 0..1003 {
+            let p = base.wrapping_add(j as u64);
+            assert_eq!(a.at(p), ints[j]);
+            assert_eq!(b.at(p), longs[j]);
+            assert_eq!(a.position(), p);
+            assert_eq!(b.position(), p);
+            assert_eq!(a.next_u32(), ints[j]);
+            assert_eq!(b.next_u64(), longs[j]);
+            assert_eq!(restored.next_f32(), key.sample_f32(p));
+            assert_eq!(restored64.next_f64(), key.sample_f64(p));
+        }
+    }
+}
+
+#[test]
+fn split_seed_and_address_use_both_halves() {
+    for i in 0u64..1_048_576 {
+        let seed = noise64(i, 0);
+        let p = noise64(i, 42);
+        let key = SplitMix::new(seed);
+        let kernel = portable32::SplitMix::new(parts(seed));
+        assert_eq!(kernel.noise32(parts(p)), key.noise32(p));
+        assert_eq!(kernel.sample_f32(parts(p)), key.sample_f32(p));
+    }
+}

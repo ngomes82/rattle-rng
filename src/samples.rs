@@ -1,6 +1,6 @@
 // Rattle's Rust dialect. The integer specification lives in src/lib.rt.
 // Scale the top bits only. Casting a full word first can round it up to 1.
-use crate::{mix32, mix64, noise32, noise64, numerator24, numerator53, start};
+use crate::{SplitMix, noise32, noise64, numerator24, numerator53};
 
 /// Convert one u32 to a binary32 in [0, 1). Zero is possible.
 #[inline]
@@ -26,20 +26,12 @@ pub fn sample_f64(position: u64, seed: u64) -> f64 {
 
 /// Write consecutive SplitMix32 words. Positions wrap modulo 2^64.
 pub fn fill32(first: u64, seed: u64, out: &mut [u32]) {
-    let mut state = start(first, seed);
-    for word in out.iter_mut() {
-        *word = mix32(state);
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    }
+    SplitMix::root(seed).fill32(first, out);
 }
 
 /// Write consecutive indexed SplitMix64 words. Positions wrap modulo 2^64.
 pub fn fill64(first: u64, seed: u64, out: &mut [u64]) {
-    let mut state = start(first, seed);
-    for word in out.iter_mut() {
-        *word = mix64(state);
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    }
+    SplitMix::root(seed).fill64(first, out);
 }
 
 /// Return the half-open offsets [begin, end) for a zero-based worker.

@@ -6,9 +6,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from reference import split
 
 
 def vector_checks(src):
@@ -18,7 +21,7 @@ def vector_checks(src):
     if len(rows) != 78:
         raise ValueError("Expected the 78 version 0.1 replay vectors")
     with (src / "Vectors.antt").open("w", encoding="utf-8") as f:
-        print("from RngMath.Spec use noise32, noise64", file=f)
+        print("from RngMath.Spec use counter, mix32, mix64, noise32, noise64", file=f)
         print("from std.Path use refl, ◌≡◌", file=f)
         for i, row in enumerate(rows):
             for bits in (32, 64):
@@ -26,6 +29,10 @@ def vector_checks(src):
                 word = int(row[f"u{bits}"])
                 print(f"pub v{bits}_{i} : noise{bits} {p} {s} ≡ {word}", file=f)
                 print(f"v{bits}_{i} = refl", file=f)
+                _, step = split(s)
+                child = int(row[f"split_u{bits}"])
+                print(f"pub s{bits}_{i} : mix{bits} (counter {p} (noise64 0 {s}) {step}) ≡ {child}", file=f)
+                print(f"s{bits}_{i} = refl", file=f)
     with (src / "Lib.antt").open("a", encoding="utf-8") as f:
         print("pub mod Vectors", file=f)
 

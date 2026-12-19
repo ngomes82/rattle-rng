@@ -56,7 +56,11 @@ def crosscheck(work, rustc, link, cpp, jdk):
                         ROOT / "tests/crosscheck.cpp", "-o", oracle], check=True)
         match("C++", [oracle])
     if jdk:
-        match("SplittableRandom", ["java", ROOT / "tests/Crosscheck.java"])
+        oracle = ["java", ROOT / "tests/Crosscheck.java"]
+        match("SplittableRandom", oracle)
+        with data.open("wb") as out:
+            subprocess.run([rs, "split"], stdout=out, check=True)
+        match("SplittableRandom.split()", [*oracle, "split"])
 
 
 def build_library(work, i686=False):

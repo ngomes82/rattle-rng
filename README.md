@@ -1,91 +1,99 @@
 # rattle-rng
 
-Seeded SplitMix generators for Rattle simulations. A word is a function of its seed, global position and output width. Every worker can compute its part independently and reproduce it later.
+Generate deterministic simulation data in Rattle. Give every worker the same world seed and a range of **global positions**. A lookup, a sequential cursor and a batch fill produce identical words at the same position. No shared RNG state or locks are required.
 
-**0.1 preview 2** changes the 32-bit sequence. To replay an older SquirrelNoise5 recording, check out `v0.1.0-preview.1`. The 64-bit sequence is unchanged. The full Rattle build still needs a bootstrapped compiler.
+For new simulations use `SplitMix::new(seed)`. It derives one starting value and one odd increment using OpenJDK's first `SplittableRandom.split()` operation. The initialization cost is paid once per stream. Both output widths use a 64-bit seed and a 64-bit position. The [portable kernel](#32-bit-arithmetic) uses only 32-bit integer operations.
 
 | Operation | SplitMix32 | SplitMix64 |
 | --- | --- | --- |
-| New cursor | `Rng32::new(seed)` | `Rng64::new(seed)` |
-| Start or resume at index p | `Rng32::from_position(seed, p)` | `Rng64::from_position(seed, p)` |
-| Sequential word | `next_u32()` | `next_u64()` |
-| Sequential sample in [0, 1) | `next_f32()` | `next_f64()` |
-| Direct indexed word | `noise32(p, seed)` | `noise64(p, seed)` |
-| Direct indexed sample | `sample_f32(p, seed)` | `sample_f64(p, seed)` |
-| Consecutive words | `fill32(first, seed, out)` | `fill64(first, seed, out)` |
+| Start at zero | `key.rng32(0)` | `key.rng64(0)` |
+| Start or resume at position p | `key.rng32(p)` | `key.rng64(p)` |
+| Sequential word | `cursor.next_u32()` | `cursor.next_u64()` |
+| Sequential sample in [0, 1) | `cursor.next_f32()` | `cursor.next_f64()` |
+| Indexed word | `key.noise32(p)` | `key.noise64(p)` |
+| Indexed sample | `key.sample_f32(p)` | `key.sample_f64(p)` |
+| Batch of consecutive words | `key.fill32(first, out)` | `key.fill64(first, out)` |
 
-Both cursors expose `seed()`, `position()`, `at(p)`, `seek(p)`, `skip(n)` and `fill(out)`. Each draw advances exactly one position. `at` leaves the cursor alone. Both widths use `u64` seeds and positions, including zero. Widen any typed `u32` arguments from preview 1. The position identifies the next draw and wraps after 2⁶⁴ positions.
+Both cursors expose `seed()`, `stream()`, `position()`, `at(p)`, `seek(p)`, `skip(n)` and `fill(out)`. A draw advances one position. The position points to the next word and wraps modulo 2⁶⁴. Indexed reads leave the cursor alone.
 
 ## Use the library
 
 Mount or copy this checkout to `rattle/rattle_rng` in the upstream workspace. Add `"//rattle_rng:rattle_rng"` to the consuming target's `deps`. The Git repository uses a hyphen and the Rattle crate uses an underscore.
 
 ```rust
-use rattle_rng::{Rng32, Rng64, noise32, noise64};
+use rattle_rng::SplitMix;
 
-let seed = 42;
-let mut a = Rng32::new(seed);
-let mut b = Rng64::new(seed);
+let key = SplitMix::new(42);
+let mut a = key.rng32(0);
+let mut b = key.rng64(0);
 let p = (1u64 << 32) + 17;
 
-assert_eq!(a.at(p), noise32(p, seed));
+assert_eq!(a.at(p), key.noise32(p));
 assert_eq!(a.position(), 0);
 a.skip(p);
 b.seek(p);
-assert_eq!(a.next_u32(), noise32(p, seed));
-assert_eq!(b.next_u64(), noise64(p, seed));
+assert_eq!(a.next_u32(), key.noise32(p));
+assert_eq!(b.next_u64(), key.noise64(p));
 
-let mut restored = Rng32::from_position(a.seed(), a.position());
+let mut restored = SplitMix::new(a.seed()).rng32(a.position());
 assert_eq!(a.next_f32(), restored.next_f32());
 ```
 
 ## Distribute a deterministic replay
 
-Assign positions to logical samples. For example, a worker that receives offsets `[lo, hi)` can write them in one batch. Use the same seed, base and sample numbering on every machine.
+Assign each logical sample a stable index. For instance, in a particle simulation with a fixed number of draws per particle, use `particle_id * draws_per_particle + draw_index`. A worker receiving offsets `[lo, hi)` can fill that slice in one batch.
 
 ```rust
-use rattle_rng::{fill32, partition};
+use rattle_rng::{SplitMix, partition};
 
 fn chunk(seed: u64, base: u64, count: usize, worker: u32, workers: u32, out: &mut [u32]) {
     let (lo, hi) = partition(count as u64, worker, workers).unwrap();
     assert_eq!(out.len(), (hi - lo) as usize);
-    fill32(base.wrapping_add(lo), seed, out);
+    SplitMix::new(seed).fill32(base.wrapping_add(lo), out);
 }
 ```
 
-The caller puts each chunk at its original offset. Changing worker count, execution order or retrying a chunk has no effect on the assembled words. Substitute `fill64` and a `u64` buffer for double-width output. The [threaded example](replay/src/main.rs) uses the equivalent cursor interface.
+Put the chunk at its original offset when collecting results. Changing worker count, execution order or retrying a chunk leaves the assembled words unchanged. Substitute `fill64` and a `u64` buffer for double-width output. The [threaded example](replay/src/main.rs) uses the equivalent cursor interface.
 
 - Worker `k` gets offsets from ⌊nk / workers⌋ to ⌊n(k+1) / workers⌋, exclusive. An interval can be empty. Invalid worker counts and indices give `None`.
-- Each block calculates its first counter in constant time and then advances it by one wrapping addition per word. The library has no global state. Changing the seed translates the counter sequence, so use disjoint indices to avoid reusing draws.
-- Store the algorithm revision, width, seed and next position with a replay. For distributed work, also keep the mapping from logical samples to indices.
+- The first counter costs constant time. Each successive word in a fill requires one wrapping counter addition and the mixer. Deriving separate keys from **worker IDs** would make results depend on scheduling.
+- Record the algorithm revision, initialization mode, width, world seed and next position with a replay. Also preserve the mapping from logical samples to indices. The 32-bit and 64-bit mixers share a counter address. Use disjoint positions when assigning separate draws.
 
 ## 32-bit arithmetic
 
-`portable32` implements the same SplitMix32 sequence using only `u32` integer operations. Pass each position and seed as `(low, high)`. The word order is independent of machine byte order.
+Pass each position and seed as a pair of `u32` words in `(low, high)` order. This order is independent of CPU byte order. The portable implementation handles key initialization, direct sampling and batches without a native 64-bit multiply.
 
 ```rust
-use rattle_rng::{noise32, portable32};
+use rattle_rng::{SplitMix, portable32};
 
-assert_eq!(portable32::noise32((17, 1), (42, 0)), noise32((1u64 << 32) + 17, 42));
+let key = portable32::SplitMix::new((42, 0));
+assert_eq!(key.noise32((17, 1)), SplitMix::new(42).noise32((1u64 << 32) + 17));
 let mut out = [0u32; 8];
-portable32::fill32((u32::MAX, 0), (42, 0), &mut out);
-assert_eq!(out[1], portable32::noise32((0, 1), (42, 0)));
+key.fill32((u32::MAX, 0), &mut out);
+assert_eq!(out[1], key.noise32((0, 1)));
 ```
 
-The two-word implementation supports indexed integer and float sampling and consecutive fills. The standard cursors expose one `u64` index on both 32-bit and 64-bit machines. The 32-bit executable checks use the Rust compatibility build under emulation. The pinned Rattle compiler targets x86-64 Linux.
+The standard cursors also work in the emulated i686 Rust compatibility build. The pinned Rattle compiler targets x86-64 Linux.
 
 ## Exact sequences
 
-For both widths the input to the mixer is `seed + (p + 1) * 0x9e3779b97f4a7c15` modulo 2⁶⁴. Position zero matches the first draw from a freshly seeded cursor. All products in the table wrap at 64 bits. Each pair `(k, m)` means `x = (x ^ (x >> k)) * m` with logical shifts.
+The common mixer input at zero-based position `p` is `origin + (p + 1) * step` modulo 2⁶⁴. Let `G = 0x9e3779b97f4a7c15`.
+
+- **Split** — `SplitMix::new(seed)` sets `origin = mix64(seed + G)` and `step = mixGamma(seed + 2*G)`. The latter uses OpenJDK's odd-increment rule and bit-transition check. Seed zero starts with `ffab5127 f426956c 3477c71d` for SplitMix32.
+- **Root** — `SplitMix::root(seed)` sets `origin = seed` and `step = G`. Seed zero starts with `30f139dd 62f7fae9 9ab5225b`. This path preserves fixed-increment reference sequences. The 32-bit root stream showed an excess of repeated 38-bit windows near seed zero in [Rabbit](tests/stats/README.md).
+
+Products wrap at 64 bits. Each pair `(k, m)` means `x = (x ^ (x >> k)) * m` with logical shifts.
 
 | Output | First pair | Second pair | Final expression |
 | --- | --- | --- | --- |
 | SplitMix32, OpenJDK `nextInt()` | `(33, 0x62a9d9ed799705f5)` | `(28, 0xcb24d0a5c88c35b3)` | `x >> 32` |
 | SplitMix64, OpenJDK `nextLong()` | `(30, 0xbf58476d1ce4e5b9)` | `(27, 0x94d049bb133111eb)` | `x ^ (x >> 31)` |
 
-The seed-zero SplitMix32 sequence starts with `30f139dd 62f7fae9 9ab5225b` in hexadecimal. Every 32-bit word occurs 2³² times in a complete cycle, so word values can repeat even when positions are unique. SplitMix64 permutes the 64-bit word space.
+Every 32-bit word occurs 2³² times per full counter cycle. Unique indices can produce repeated 32-bit values. SplitMix64 permutes the 64-bit word space. `unit_f32` divides the top 24 bits of the word by 2²⁴ and `unit_f64` divides the top 53 bits by 2⁵³. Both conversions can yield zero and exclude one. Use a fresh Java generator per output type when comparing independent cursors.
 
-`unit_f32` divides the top 24 bits of a 32-bit word by 2²⁴. `unit_f64` divides the top 53 bits of a 64-bit word by 2⁵³. Both conversions can yield zero and exclude one. For consistent JDK comparisons, use one freshly seeded generator per output type or reproduce the identical draw order.
+### Replaying old recordings
+
+All preview 2 entry points still select the root mode, including `Rng32::new`, `Rng64::new`, both `from_position` constructors and the free functions `noise32`, `noise64`, `fill32`, `fill64`, `sample_f32` and `sample_f64`. For SquirrelNoise5 recordings check out `v0.1.0-preview.1`. Its 64-bit stream matches the current root. Widen any typed 32-bit seed and position arguments when migrating.
 
 ## Run the checks
 
@@ -112,9 +120,9 @@ Compose mounts the source and tests read-only. The container checks the Python r
 
 | Check | Preview results |
 | --- | --- |
-| Standalone AnTT | The [specification](specs/Lib.antt) covers counter arithmetic and both mixers. The [proofs](math/) cover indexed and sequential equivalence, block replay through wraparound, skip composition, partition coverage, two-word arithmetic, full-cycle output counts, grid bounds and 156 vector equalities. |
+| Standalone AnTT | The [specification](specs/Lib.antt) covers counter arithmetic and both mixers. The [proofs](math/) cover counter replay and chunk offsets for any increment, skip composition, partition coverage, fixed-increment two-word arithmetic and full-cycle counts, grid bounds and 312 integer vector equalities. The split-vector checks take the derived step as an input. Key initialization is checked against Java. |
 | Native compatibility | The x86-64 and emulated i686 runs match all 78 [vectors](tests/vectors.csv), including float bit patterns. The replay uses 1, 2, 3, 7 and 16 workers. |
-| Independent comparisons | Both C++20 and OpenJDK 21 match 1,048,576 records of `u32`, `u64`, `f32` and `f64` values. |
+| Independent comparisons | OpenJDK 21 matches 1,048,576 records of `u32`, `u64`, `f32` and `f64` values per mode. C++20 independently matches the root records. |
 | Distribution checks | See the [statistical results and reproduction commands](tests/stats/README.md). |
 | Rattle | Bazel target analysis passed. Compiler verification of the implementation contracts and execution of the Rattle replay remain pending. |
 

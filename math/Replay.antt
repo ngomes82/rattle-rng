@@ -1,7 +1,7 @@
 -- The recurrence used by fill32 and fill64 can begin at any position.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from native.Nat use add-mod-mod, add-mul, add_assoc, mod-add-mod, mod-mul-mod, suc-mul
-from RngMath.Spec use add, mix32, mix64, noise32, noise64, start
+from RngMath.Spec use add, counter, mix32, mix64, noise32, noise64, start
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 unfoldable pub advance : ℕ → ℕ → ℕ → ℕ → ℕ
@@ -17,22 +17,36 @@ walk m a s p (suc i) =
   ∙ mod-add-mod ((p + i) * a + s) m a
   ∙ ap (λ x. x % m) (omega (add-mul p i a, add-mul p (suc i) a, suc-mul i a))
 
-norm : (p s : ℕ) → start p s ≡ ((p + 1) * 0x9e3779b97f4a7c15 + s) % 2 ^ 64
-norm p s =
-  ap (add (2 ^ 64) s) (mod-mul-mod (p + 1) 0x9e3779b97f4a7c15 (2 ^ 64))
-  ∙ mod-add-mod ((p + 1) * 0x9e3779b97f4a7c15) (2 ^ 64) s
+norm : (p s g : ℕ) → counter p s g ≡ ((p + 1) * g + s) % 2 ^ 64
+norm p s g =
+  ap (add (2 ^ 64) s) (mod-mul-mod (p + 1) g (2 ^ 64))
+  ∙ mod-add-mod ((p + 1) * g) (2 ^ 64) s
 
-wrap : (p s : ℕ) → start (p % 2 ^ 64) s ≡ start p s
-wrap p s =
-  ap (λ x. add (2 ^ 64) s (x * 0x9e3779b97f4a7c15 % 2 ^ 64)) (mod-add-mod p (2 ^ 64) 1)
+wrap : (p s g : ℕ) → counter (p % 2 ^ 64) s g ≡ counter p s g
+wrap p s g =
+  ap (λ x. add (2 ^ 64) s (x * g % 2 ^ 64)) (mod-add-mod p (2 ^ 64) 1)
+
+-- These two identities cover arbitrary origins and increments, including
+-- the child key produced by OpenJDK's split construction.
+pub advance_counter : (p s g i : ℕ) →
+  advance (2 ^ 64) g i (counter p s g) ≡ counter ((p + i) % 2 ^ 64) s g
+advance_counter p s g i =
+  ap (advance (2 ^ 64) g i) (norm p s g)
+  ∙ walk (2 ^ 64) g s (p + 1) i
+  ∙ ap (λ x. (x * g + s) % 2 ^ 64) omega
+  ∙ sym (norm (p + i) s g) ∙ sym (wrap (p + i) s g)
+
+pub counter_chunk : (base lo i s g : ℕ) → lo < i + 1 →
+  advance (2 ^ 64) g (i - lo) (counter ((base + lo) % 2 ^ 64) s g)
+    ≡ counter ((base + i) % 2 ^ 64) s g
+counter_chunk base lo i s g inside =
+  advance_counter ((base + lo) % 2 ^ 64) s g (i - lo)
+  ∙ ap (λ p. counter p s g) (mod-add-mod (base + lo) (2 ^ 64) (i - lo)
+      ∙ ap (λ n. n % 2 ^ 64) omega)
 
 pub advance_start : (p s i : ℕ) →
   advance (2 ^ 64) 0x9e3779b97f4a7c15 i (start p s) ≡ start ((p + i) % 2 ^ 64) s
-advance_start p s i =
-  ap (advance (2 ^ 64) 0x9e3779b97f4a7c15 i) (norm p s)
-  ∙ walk (2 ^ 64) 0x9e3779b97f4a7c15 s (p + 1) i
-  ∙ ap (λ x. (x * 0x9e3779b97f4a7c15 + s) % 2 ^ 64) omega
-  ∙ sym (norm (p + i) s) ∙ sym (wrap (p + i) s)
+advance_start p s i = advance_counter p s 0x9e3779b97f4a7c15 i
 
 pub replay32 : (p s i : ℕ) →
   mix32 (advance (2 ^ 64) 0x9e3779b97f4a7c15 i (start p s)) ≡ noise32 ((p + i) % 2 ^ 64) s
@@ -54,18 +68,12 @@ grid53 x h = omega
 pub chunk32 : (base lo i s : ℕ) → lo < i + 1 →
   mix32 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start ((base + lo) % 2 ^ 64) s))
     ≡ noise32 ((base + i) % 2 ^ 64) s
-chunk32 base lo i s inside =
-  replay32 ((base + lo) % 2 ^ 64) s (i - lo)
-  ∙ ap (λ p. noise32 p s) (mod-add-mod (base + lo) (2 ^ 64) (i - lo)
-      ∙ ap (λ n. n % 2 ^ 64) omega)
+chunk32 base lo i s inside = ap mix32 (counter_chunk base lo i s 0x9e3779b97f4a7c15 inside)
 
 pub chunk64 : (base lo i s : ℕ) → lo < i + 1 →
   mix64 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start ((base + lo) % 2 ^ 64) s))
     ≡ noise64 ((base + i) % 2 ^ 64) s
-chunk64 base lo i s inside =
-  replay64 ((base + lo) % 2 ^ 64) s (i - lo)
-  ∙ ap (λ p. noise64 p s) (mod-add-mod (base + lo) (2 ^ 64) (i - lo)
-      ∙ ap (λ n. n % 2 ^ 64) omega)
+chunk64 base lo i s inside = ap mix64 (counter_chunk base lo i s 0x9e3779b97f4a7c15 inside)
 
 -- Saving a position and resuming with two skips must match a single skip,
 -- even when the count itself wraps. The cursor points to the next draw.

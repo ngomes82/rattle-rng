@@ -1,4 +1,4 @@
--- Natural-number specification of fixed-gamma SplitMix, indexed from zero.
+-- Natural-number specification of SplitMix, indexed from zero.
 -- Both mixers use the same address. See NOTICE.md for the precise variants.
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 
@@ -11,9 +11,12 @@ mul m c x = x * c % m
 abbrev pub fold_bits : ℕ → ℕ → ℕ
 fold_bits k x = bit_xor x (x / 2 ^ k)
 
+abbrev pub counter : ℕ → ℕ → ℕ → ℕ
+counter p origin step =
+  add (2 ^ 64) origin (mul (2 ^ 64) step (add (2 ^ 64) 1 p))
+
 abbrev pub start : ℕ → ℕ → ℕ
-start p seed =
-  add (2 ^ 64) seed (mul (2 ^ 64) 0x9e3779b97f4a7c15 (add (2 ^ 64) 1 p))
+start p seed = counter p seed 0x9e3779b97f4a7c15
 
 abbrev pub wide32 : ℕ → ℕ
 wide32 x =

@@ -1,12 +1,20 @@
 //! Seeded, random-access words for deterministic simulation.
-//! Positions come first. Every input bit pattern is valid, including zero.
+//! Use SplitMix::new(seed) once per logical stream. Every seed is valid.
 //! Use Rng32 and Rng64 for sequential draws, or address each word directly.
 
 pub mod portable32;
 mod samples;
 mod stream;
 pub use samples::{fill32, fill64, partition, sample_f32, sample_f64, unit_f32, unit_f64};
-pub use stream::{Rng32, Rng64};
+pub use stream::{Rng32, Rng64, SplitMix};
+
+#[inline]
+#[total]
+fn counter(position: u64, origin: u64, step: u64) -> u64
+    ensures { result ≡ specs.counter position origin step }
+{
+    position.wrapping_add(1).wrapping_mul(step).wrapping_add(origin)
+}
 
 // Both output widths advance the same Weyl sequence before mixing.
 // Index zero is the first draw from a cursor initialized with seed.
@@ -15,7 +23,7 @@ pub use stream::{Rng32, Rng64};
 fn start(position: u64, seed: u64) -> u64
     ensures { result ≡ specs.start position seed }
 {
-    position.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(seed)
+    counter(position, seed, 0x9e37_79b9_7f4a_7c15)
 }
 
 // The JDK SplittableRandom.nextInt() mixer. Keep the upper 32 bits
@@ -70,22 +78,22 @@ fn skip(position: &mut u64, count: u64)
 
 #[inline]
 #[total]
-fn draw32(position: &mut u64, seed: u64) -> u32
-    ensures value { result ≡ specs.noise32 position.old seed }
+fn draw32(position: &mut u64, origin: u64, step: u64) -> u32
+    ensures value { result ≡ specs.mix32 (specs.counter position.old origin step) }
     ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 64 }
 {
-    let word = noise32(*position, seed);
+    let word = mix32(counter(*position, origin, step));
     skip(position, 1);
     word
 }
 
 #[inline]
 #[total]
-fn draw64(position: &mut u64, seed: u64) -> u64
-    ensures value { result ≡ specs.noise64 position.old seed }
+fn draw64(position: &mut u64, origin: u64, step: u64) -> u64
+    ensures value { result ≡ specs.mix64 (specs.counter position.old origin step) }
     ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 64 }
 {
-    let word = noise64(*position, seed);
+    let word = mix64(counter(*position, origin, step));
     skip(position, 1);
     word
 }

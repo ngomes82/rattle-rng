@@ -29,33 +29,96 @@ fn mul(a: Pair, b: Pair) -> Pair {
     (a.0.wrapping_mul(b.0), hi)
 }
 
+// XOR a pair with itself shifted right by k, for 0 < k < 32.
 #[inline]
-fn start(position: Pair, seed: Pair) -> Pair {
-    add(seed, mul(add(position, (1, 0)), GAMMA))
+fn fold(x: Pair, k: u32) -> Pair {
+    (x.0 ^ (x.0 >> k) ^ (x.1 << (32 - k)), x.1 ^ (x.1 >> k))
+}
+
+#[inline]
+fn fold33(x: Pair) -> Pair {
+    (x.0 ^ (x.1 >> 1), x.1)
 }
 
 #[inline]
 fn mix(x: Pair) -> u32 {
-    let first = (x.0 ^ (x.1 >> 1), x.1);
-    let a = mul(first, (0x7997_05f5, 0x62a9_d9ed));
-    let second = (a.0 ^ (a.0 >> 28) ^ (a.1 << 4), a.1 ^ (a.1 >> 28));
-    mul(second, (0xc88c_35b3, 0xcb24_d0a5)).1
+    let a = mul(fold33(x), (0x7997_05f5, 0x62a9_d9ed));
+    mul(fold(a, 28), (0xc88c_35b3, 0xcb24_d0a5)).1
+}
+
+fn mix64(x: Pair) -> Pair {
+    let a = mul(fold(x, 30), (0x1ce4_e5b9, 0xbf58_476d));
+    let b = mul(fold(a, 27), (0x1331_11eb, 0x94d0_49bb));
+    fold(b, 31)
+}
+
+fn mix_gamma(x: Pair) -> Pair {
+    let a = mul(fold33(x), (0xed55_8ccd, 0xff51_afd7));
+    let b = mul(fold33(a), (0x1a85_ec53, 0xc4ce_b9fe));
+    let (lo, hi) = fold33(b);
+    let step = (lo | 1, hi);
+    let changes = fold(step, 1);
+    if changes.0.count_ones() + changes.1.count_ones() < 24 {
+        (step.0 ^ 0xaaaa_aaaa, step.1 ^ 0xaaaa_aaaa)
+    } else {
+        step
+    }
+}
+
+/// The same stream parameters as crate::SplitMix, computed in u32 arithmetic.
+#[derive(Clone, Copy)]
+pub struct SplitMix {
+    origin: Pair,
+    step: Pair,
+}
+
+impl SplitMix {
+    pub fn new(seed: Pair) -> Self {
+        let first = add(seed, GAMMA);
+        Self {
+            origin: mix64(first),
+            step: mix_gamma(add(first, GAMMA)),
+        }
+    }
+
+    pub fn root(seed: Pair) -> Self {
+        Self {
+            origin: seed,
+            step: GAMMA,
+        }
+    }
+
+    fn start(&self, position: Pair) -> Pair {
+        add(self.origin, mul(add(position, (1, 0)), self.step))
+    }
+
+    pub fn noise32(&self, position: Pair) -> u32 {
+        mix(self.start(position))
+    }
+
+    pub fn sample_f32(&self, position: Pair) -> f32 {
+        crate::unit_f32(self.noise32(position))
+    }
+
+    pub fn fill32(&self, first: Pair, out: &mut [u32]) {
+        let mut state = self.start(first);
+        for word in out.iter_mut() {
+            *word = mix(state);
+            state = add(state, self.step);
+        }
+    }
 }
 
 #[inline]
 pub fn noise32(position: Pair, seed: Pair) -> u32 {
-    mix(start(position, seed))
+    SplitMix::root(seed).noise32(position)
 }
 
 #[inline]
 pub fn sample_f32(position: Pair, seed: Pair) -> f32 {
-    crate::unit_f32(noise32(position, seed))
+    SplitMix::root(seed).sample_f32(position)
 }
 
 pub fn fill32(first: Pair, seed: Pair, out: &mut [u32]) {
-    let mut state = start(first, seed);
-    for word in out.iter_mut() {
-        *word = mix(state);
-        state = add(state, GAMMA);
-    }
+    SplitMix::root(seed).fill32(first, out)
 }
