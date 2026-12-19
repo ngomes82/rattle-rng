@@ -1,10 +1,10 @@
 -- The recurrence used by fill32 and fill64 can begin at any position.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from native.Nat use add-mod-mod, add-mul, add_assoc, mod-add-mod, mod-mul-mod, suc-mul
-from RngMath.Spec use add, mix32, mix64, noise32, noise64, start32, start64
+from RngMath.Spec use add, mix32, mix64, noise32, noise64, start
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
-pub advance : ℕ → ℕ → ℕ → ℕ → ℕ
+unfoldable pub advance : ℕ → ℕ → ℕ → ℕ → ℕ
 advance _ _ zero state = state
 advance m a (suc i) state = add m a (advance m a i state)
 
@@ -17,35 +17,30 @@ walk m a s p (suc i) =
   ∙ mod-add-mod ((p + i) * a + s) m a
   ∙ ap (λ x. x % m) (omega (add-mul p i a, add-mul p (suc i) a, suc-mul i a))
 
-norm32 : (p s : ℕ) → start32 p s ≡ (p * 0xd2a80a3f + s) % 2 ^ 32
-norm32 p s = mod-add-mod (p * 0xd2a80a3f) (2 ^ 32) s
-
-wrap32 : (p s : ℕ) → start32 (p % 2 ^ 32) s ≡ start32 p s
-wrap32 p s = ap (add (2 ^ 32) s) (mod-mul-mod p 0xd2a80a3f (2 ^ 32))
-
-norm64 : (p s : ℕ) → start64 p s ≡ ((p + 1) * 0x9e3779b97f4a7c15 + s) % 2 ^ 64
-norm64 p s =
+norm : (p s : ℕ) → start p s ≡ ((p + 1) * 0x9e3779b97f4a7c15 + s) % 2 ^ 64
+norm p s =
   ap (add (2 ^ 64) s) (mod-mul-mod (p + 1) 0x9e3779b97f4a7c15 (2 ^ 64))
   ∙ mod-add-mod ((p + 1) * 0x9e3779b97f4a7c15) (2 ^ 64) s
 
-wrap64 : (p s : ℕ) → start64 (p % 2 ^ 64) s ≡ start64 p s
-wrap64 p s =
+wrap : (p s : ℕ) → start (p % 2 ^ 64) s ≡ start p s
+wrap p s =
   ap (λ x. add (2 ^ 64) s (x * 0x9e3779b97f4a7c15 % 2 ^ 64)) (mod-add-mod p (2 ^ 64) 1)
 
-pub replay32 : (p s i : ℕ) →
-  mix32 (advance (2 ^ 32) 0xd2a80a3f i (start32 p s)) ≡ noise32 ((p + i) % 2 ^ 32) s
-replay32 p s i = ap mix32 (
-  ap (advance (2 ^ 32) 0xd2a80a3f i) (norm32 p s)
-  ∙ walk (2 ^ 32) 0xd2a80a3f s p i
-  ∙ sym (norm32 (p + i) s) ∙ sym (wrap32 (p + i) s))
-
-pub replay64 : (p s i : ℕ) →
-  mix64 (advance (2 ^ 64) 0x9e3779b97f4a7c15 i (start64 p s)) ≡ noise64 ((p + i) % 2 ^ 64) s
-replay64 p s i = ap mix64 (
-  ap (advance (2 ^ 64) 0x9e3779b97f4a7c15 i) (norm64 p s)
+pub advance_start : (p s i : ℕ) →
+  advance (2 ^ 64) 0x9e3779b97f4a7c15 i (start p s) ≡ start ((p + i) % 2 ^ 64) s
+advance_start p s i =
+  ap (advance (2 ^ 64) 0x9e3779b97f4a7c15 i) (norm p s)
   ∙ walk (2 ^ 64) 0x9e3779b97f4a7c15 s (p + 1) i
   ∙ ap (λ x. (x * 0x9e3779b97f4a7c15 + s) % 2 ^ 64) omega
-  ∙ sym (norm64 (p + i) s) ∙ sym (wrap64 (p + i) s))
+  ∙ sym (norm (p + i) s) ∙ sym (wrap (p + i) s)
+
+pub replay32 : (p s i : ℕ) →
+  mix32 (advance (2 ^ 64) 0x9e3779b97f4a7c15 i (start p s)) ≡ noise32 ((p + i) % 2 ^ 64) s
+replay32 p s i = ap mix32 (advance_start p s i)
+
+pub replay64 : (p s i : ℕ) →
+  mix64 (advance (2 ^ 64) 0x9e3779b97f4a7c15 i (start p s)) ≡ noise64 ((p + i) % 2 ^ 64) s
+replay64 p s i = ap mix64 (advance_start p s i)
 
 -- These bounds are about the integer numerators before float conversion.
 pub grid24 : (x : ℕ) → x < 2 ^ 32 → x / 256 < 2 ^ 24
@@ -57,15 +52,15 @@ grid53 x h = omega
 -- A worker beginning at offset lo in a stream starting at base sees the
 -- reference word at global index i, whenever lo <= i. Both additions may wrap.
 pub chunk32 : (base lo i s : ℕ) → lo < i + 1 →
-  mix32 (advance (2 ^ 32) 0xd2a80a3f (i - lo) (start32 ((base + lo) % 2 ^ 32) s))
-    ≡ noise32 ((base + i) % 2 ^ 32) s
+  mix32 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start ((base + lo) % 2 ^ 64) s))
+    ≡ noise32 ((base + i) % 2 ^ 64) s
 chunk32 base lo i s inside =
-  replay32 ((base + lo) % 2 ^ 32) s (i - lo)
-  ∙ ap (λ p. noise32 p s) (mod-add-mod (base + lo) (2 ^ 32) (i - lo)
-      ∙ ap (λ n. n % 2 ^ 32) omega)
+  replay32 ((base + lo) % 2 ^ 64) s (i - lo)
+  ∙ ap (λ p. noise32 p s) (mod-add-mod (base + lo) (2 ^ 64) (i - lo)
+      ∙ ap (λ n. n % 2 ^ 64) omega)
 
 pub chunk64 : (base lo i s : ℕ) → lo < i + 1 →
-  mix64 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start64 ((base + lo) % 2 ^ 64) s))
+  mix64 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start ((base + lo) % 2 ^ 64) s))
     ≡ noise64 ((base + i) % 2 ^ 64) s
 chunk64 base lo i s inside =
   replay64 ((base + lo) % 2 ^ 64) s (i - lo)
@@ -79,8 +74,8 @@ skip_twice m p a b =
   mod-add-mod (p + a) m b ∙ ap (λ x. x % m) (add_assoc p a b) ∙ sym (add-mod-mod p (a + b) m)
 
 pub skip32 : (p s a b : ℕ) →
-  noise32 (add (2 ^ 32) b (add (2 ^ 32) a p)) s ≡ noise32 (add (2 ^ 32) (add (2 ^ 32) b a) p) s
-skip32 p s a b = ap (λ x. noise32 x s) (skip_twice (2 ^ 32) p a b)
+  noise32 (add (2 ^ 64) b (add (2 ^ 64) a p)) s ≡ noise32 (add (2 ^ 64) (add (2 ^ 64) b a) p) s
+skip32 p s a b = ap (λ x. noise32 x s) (skip_twice (2 ^ 64) p a b)
 
 pub skip64 : (p s a b : ℕ) →
   noise64 (add (2 ^ 64) b (add (2 ^ 64) a p)) s ≡ noise64 (add (2 ^ 64) (add (2 ^ 64) b a) p) s

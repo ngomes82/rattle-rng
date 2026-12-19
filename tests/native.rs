@@ -51,8 +51,14 @@ fn worker_intervals_and_max_products() {
 
 #[test]
 fn known_answers_and_high_bits() {
-    assert_eq!(noise32(1, 0), 0xc895cb1d);
-    assert_eq!(noise32(0, 0xd2a80a3f), 0xc895cb1d);
+    // Verified against seeded java.util.SplittableRandom streams.
+    assert_eq!(noise32(0, 0), 0x30f139dd);
+    assert_eq!(noise32(1, 0), 0x62f7fae9);
+    assert_eq!(noise32(2, 0), 0x9ab5225b);
+    assert_eq!(noise32(1 << 32, 0), 0x08aa0d9d);
+    assert_eq!(noise32(0, 1 << 32), 0x1358c202);
+    assert_eq!(noise32(u64::MAX, 0), 0);
+    assert_ne!(noise32(7, 0), noise32(7, 1 << 63));
     assert_eq!(noise64(0, 0), 0xe220a8397b1dcdaf);
     assert_eq!(noise64(1, 0), 0x6e789e6aa1b965f4);
     assert_eq!(noise64(1 << 32, 0), 0x46093cf9861ec2e4);
@@ -71,13 +77,13 @@ fn a_million_draws_in_reverse_block_order() {
     fill64(0, 0, &mut []);
     for block in (0u64..1024).rev() {
         let start = first.wrapping_add(block * 1024);
-        fill32(start as u32, seed as u32, &mut a);
+        fill32(start, seed, &mut a);
         fill64(start, seed, &mut b);
         for j in 0..1024 {
             let pos = start.wrapping_add(j as u64);
-            assert_eq!(a[j], noise32(pos as u32, seed as u32));
+            assert_eq!(a[j], noise32(pos, seed));
             assert_eq!(b[j], noise64(pos, seed));
-            assert_eq!(unit_f32(a[j]), sample_f32(pos as u32, seed as u32));
+            assert_eq!(unit_f32(a[j]), sample_f32(pos, seed));
             assert_eq!(unit_f64(b[j]), sample_f64(pos, seed));
         }
     }
@@ -86,20 +92,20 @@ fn a_million_draws_in_reverse_block_order() {
 #[test]
 fn saved_cursors_reproduce_mixed_draws_and_wraparound() {
     for seed in [0u64, 42, 0xa55a_1234_6789_abcd, u64::MAX] {
-        let mut a = Rng32::new(seed as u32);
+        let mut a = Rng32::new(seed);
         let mut b = Rng64::new(seed);
         assert_eq!((a.position(), b.position()), (0, 0));
-        a.seek(u32::MAX - 1);
+        a.seek(u64::MAX - 1);
         b.seek(u64::MAX - 1);
         let snapshot32 = (a.seed(), a.position());
         let snapshot64 = (b.seed(), b.position());
-        assert_eq!(a.at(29), noise32(29, seed as u32));
+        assert_eq!(a.at(29), noise32(29, seed));
         assert_eq!(b.at(29), noise64(29, seed));
         a.fill(&mut []);
         b.fill(&mut []);
-        assert_eq!(a.next_u32(), noise32(u32::MAX - 1, seed as u32));
+        assert_eq!(a.next_u32(), noise32(u64::MAX - 1, seed));
         assert_eq!(b.next_u64(), noise64(u64::MAX - 1, seed));
-        assert_eq!(a.next_f32(), sample_f32(u32::MAX, seed as u32));
+        assert_eq!(a.next_f32(), sample_f32(u64::MAX, seed));
         assert_eq!(b.next_f64(), sample_f64(u64::MAX, seed));
         assert_eq!((a.position(), b.position()), (0, 0));
         let mut block32 = [0u32; 17];
@@ -129,15 +135,52 @@ fn two_skips_equal_wrapping_their_sum() {
         let mut long = Rng64::new(9);
         short.seek(23);
         long.seek(23);
-        short.skip(a as u32);
-        short.skip(b as u32);
+        short.skip(a);
+        short.skip(b);
         long.skip(a);
         long.skip(b);
         let sum = a.wrapping_add(b);
         let expected = 23u64.wrapping_add(sum);
-        assert_eq!(short.position(), expected as u32);
+        assert_eq!(short.position(), expected);
         assert_eq!(long.position(), expected);
-        assert_eq!(short.next_u32(), noise32(expected as u32, 9));
+        assert_eq!(short.next_u32(), noise32(expected, 9));
         assert_eq!(long.next_u64(), noise64(expected, 9));
+    }
+}
+
+fn parts(word: u64) -> portable32::Pair {
+    (word as u32, (word >> 32) as u32)
+}
+
+#[test]
+fn two_u32_words_match_the_full_counter() {
+    let boundary = [
+        0u64,
+        1,
+        0xffff,
+        0x10000,
+        0xffff_ffff,
+        0x1_0000_0000,
+        0x8000_0000_0000_0000,
+        u64::MAX - 3,
+        u64::MAX,
+    ];
+    for first in boundary {
+        for seed in boundary {
+            let mut actual = [0; 33];
+            portable32::fill32(parts(first), parts(seed), &mut actual);
+            let mut cursor = Rng32::from_position(seed, first);
+            for (i, got) in actual.into_iter().enumerate() {
+                let p = first.wrapping_add(i as u64);
+                assert_eq!(got, cursor.next_u32());
+                assert_eq!(got, portable32::noise32(parts(p), parts(seed)));
+                assert_eq!(portable32::sample_f32(parts(p), parts(seed)), unit_f32(got));
+            }
+        }
+    }
+    for i in 0u64..1_048_576 {
+        let p = noise64(i, 42);
+        let s = noise64(i.wrapping_mul(31), u64::MAX);
+        assert_eq!(portable32::noise32(parts(p), parts(s)), noise32(p, s));
     }
 }

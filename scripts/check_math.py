@@ -22,8 +22,7 @@ def vector_checks(src):
         print("from std.Path use refl, ◌≡◌", file=f)
         for i, row in enumerate(rows):
             for bits in (32, 64):
-                mask = (1 << bits) - 1
-                p, s = int(row["position"]) & mask, int(row["seed"]) & mask
+                p, s = int(row["position"]), int(row["seed"])
                 word = int(row[f"u{bits}"])
                 print(f"pub v{bits}_{i} : noise{bits} {p} {s} ≡ {word}", file=f)
                 print(f"v{bits}_{i} = refl", file=f)

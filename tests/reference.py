@@ -1,4 +1,4 @@
-"""Integer arithmetic oracle. Each 32-bit argument uses its low 32 bits."""
+"""Integer arithmetic oracle. Both output widths use unsigned 64-bit indices and seeds."""
 from pathlib import Path
 from struct import pack, unpack
 
@@ -12,17 +12,11 @@ POSITIONS = (0, 1, 2, 17, 65535, (1 << 31) - 1, 1 << 31, MASK32, 1 << 32,
 
 
 def noise32(p, seed):
-    """SquirrelNoise5 by Squirrel Eiserloh, CC BY 3.0 US. See NOTICE.md."""
-    x = (p * 0xD2A80A3F + seed) & MASK32
-    x ^= x >> 9
-    x = (x + 0xA884F197) & MASK32
-    x ^= x >> 11
-    x = (x * 0x6C736F4B) & MASK32
-    x ^= x >> 13
-    x = (x + 0xB79F3ABB) & MASK32
-    x ^= x >> 15
-    x = (x * 0x1B56C4F5) & MASK32
-    return x ^ (x >> 17)
+    """The unbounded nextInt() of a seeded JDK SplittableRandom."""
+    x = (seed + (p + 1) * GAMMA) & MASK64
+    for shift, m in ((33, 0x62A9D9ED799705F5), (28, 0xCB24D0A5C88C35B3)):
+        x = ((x ^ (x >> shift)) * m) & MASK64
+    return x >> 32
 
 
 def noise64(p, seed):

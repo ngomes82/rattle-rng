@@ -1,4 +1,4 @@
--- Construct a two-sided inverse for each word permutation, at every valid seed.
+-- Invert the 64-bit permutations and count the preimages of each 32-bit word.
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use
     bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left,
@@ -7,7 +7,7 @@ from native.Nat use
     add-mod_right, add_assoc, div-div-eq-div-mul, div-eq_of_lt, div-le_self, lt_of_le_of_lt,
     lt_of_lt_of_le, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-mod-mod, mul-one, mul_assoc,
     mul_comm, pow-add
-from RngMath.Spec use add, fold_bits, mix32, mix64, mul, noise32, noise64
+from RngMath.Spec use add, fold_bits, mix64, mul, noise32, noise64, start, wide32
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub record Perm (m : ℕ) (f : ℕ → ℕ) : Type 0 where
@@ -88,13 +88,11 @@ shift w k big = record {
 }
 
 -- The numerical certificates for multiplication are checked by reduction.
-mixer32 : Perm (2 ^ 32) mix32
+mixer32 : Perm (2 ^ 64) wide32
 mixer32 =
-  let a = compose (shift 32 9 omega) (plus (2 ^ 32) 0xa884f197 omega omega) in
-  let b = compose (shift 32 11 omega) (times (2 ^ 32) 0x6c736f4b 0xcf3c2263 omega refl) in
-  let c = compose (shift 32 13 omega) (plus (2 ^ 32) 0xb79f3abb omega omega) in
-  let d = compose (shift 32 15 omega) (times (2 ^ 32) 0x1b56c4f5 0x28e0c75d omega refl) in
-  compose (compose a b) (compose c (compose d (shift 32 17 omega)))
+  let a = compose (shift 64 33 omega) (times (2 ^ 64) 0x62a9d9ed799705f5 0x8e7fc80bbd7bbe5d omega refl) in
+  let b = compose (shift 64 28 omega) (times (2 ^ 64) 0xcb24d0a5c88c35b3 0x13a10fc6e8a1817b omega refl) in
+  compose a b
 
 mixer64 : Perm (2 ^ 64) mix64
 mixer64 =
@@ -102,13 +100,29 @@ mixer64 =
   let b = compose (shift 64 27 omega) (times (2 ^ 64) 0x94d049bb133111eb 0x319642b2d24d8ec3 omega refl) in
   compose a (compose b (shift 64 31 omega))
 
-pub permutation32 : (s : ℕ) → s < 2 ^ 32 → Perm (2 ^ 32) (λ p. noise32 p s)
-permutation32 s h =
-  let a = times (2 ^ 32) 0xd2a80a3f 0xa30ae5bf omega refl in
-  compose a (compose (plus (2 ^ 32) s omega h) mixer32)
-
-pub permutation64 : (s : ℕ) → s < 2 ^ 64 → Perm (2 ^ 64) (λ p. noise64 p s)
-permutation64 s h =
+address : (s : ℕ) → s < 2 ^ 64 → Perm (2 ^ 64) (λ p. start p s)
+address s h =
   let a = plus (2 ^ 64) 1 omega omega in
   let b = times (2 ^ 64) 0x9e3779b97f4a7c15 0xf1de83e19937733d omega refl in
-  compose (compose a b) (compose (plus (2 ^ 64) s omega h) mixer64)
+  compose (compose a b) (plus (2 ^ 64) s omega h)
+
+pub permutation64 : (s : ℕ) → s < 2 ^ 64 → Perm (2 ^ 64) (λ p. noise64 p s)
+permutation64 s h = compose (address s h) mixer64
+
+pub before_projection : (s : ℕ) → s < 2 ^ 64 → Perm (2 ^ 64) (λ p. wide32 (start p s))
+before_projection s h = compose (address s h) mixer32
+
+-- A fixed high half and a fixed low half select exactly one index.
+-- Thus each 32-bit output has 2^32 preimages in a full cycle.
+pub balanced32 : (s hi lo : ℕ) → s < 2 ^ 64 → hi < 2 ^ 32 → lo < 2 ^ 32 →
+  (p : ℕ) × (p < 2 ^ 64) × (noise32 p s ≡ hi) × (wide32 (start p s) % 2 ^ 32 ≡ lo) ×
+  ((q : ℕ) → q < 2 ^ 64 → noise32 q s ≡ hi → wide32 (start q s) % 2 ^ 32 ≡ lo → q ≡ p)
+balanced32 s hi lo hs hh hl =
+  let k = hi * 2 ^ 32 + lo in
+  let hk : k < 2 ^ 64 = omega in
+  let perm = before_projection s hs in
+  let found = perm.right k hk in
+  (perm.back k, perm.bounded k hk,
+    ap (λ x. x / 2 ^ 32) found ∙ omega,
+    ap (λ x. x % 2 ^ 32) found ∙ omega,
+    λ q hq high low. sym (perm.left q hq) ∙ ap perm.back omega)

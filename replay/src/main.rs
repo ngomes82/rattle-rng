@@ -1,31 +1,34 @@
 // Run this same program under Rattle and with the native compatibility test.
 use rattle_rng::{
-    Rng32, Rng64, noise32, noise64, partition, sample_f32, sample_f64, unit_f32, unit_f64,
+    Rng32, Rng64, noise32, noise64, partition, portable32, sample_f32, sample_f64, unit_f32,
+    unit_f64,
 };
 use std::thread;
 
 fn vector(position: u64, seed: u64) {
-    let p = position as u32;
-    let s = seed as u32;
-    let short = noise32(p, s);
+    let short = noise32(position, seed);
     let long = noise64(position, seed);
-    let single = sample_f32(p, s).to_bits();
+    let single = sample_f32(position, seed).to_bits();
     let double = sample_f64(position, seed).to_bits();
-    let mut a = Rng32::new(s);
+    let p = (position as u32, (position >> 32) as u32);
+    let s = (seed as u32, (seed >> 32) as u32);
+    assert_eq!(portable32::noise32(p, s), short);
+    assert_eq!(portable32::sample_f32(p, s).to_bits(), single);
+    let mut a = Rng32::new(seed);
     let mut b = Rng64::new(seed);
-    a.skip(p);
+    a.skip(position);
     b.skip(position);
-    assert_eq!(a.at(p), short);
+    assert_eq!(a.at(position), short);
     assert_eq!(b.at(position), long);
     assert_eq!(a.next_u32(), short);
     assert_eq!(b.next_u64(), long);
-    assert_eq!(a.position(), p.wrapping_add(1));
+    assert_eq!(a.position(), position.wrapping_add(1));
     assert_eq!(b.position(), position.wrapping_add(1));
-    a.seek(p);
+    a.seek(position);
     b.seek(position);
     assert_eq!(a.next_f32().to_bits(), single);
     assert_eq!(b.next_f64().to_bits(), double);
-    assert_eq!(a.position(), p.wrapping_add(1));
+    assert_eq!(a.position(), position.wrapping_add(1));
     assert_eq!(b.position(), position.wrapping_add(1));
     println!("{position},{seed},{short},{single},{long},{double}");
 }
@@ -50,14 +53,12 @@ fn replay(count: usize, workers: u32, first: u64, seed: u64) {
             if len > 0 {
                 let at = first.wrapping_add(lo);
                 scope.spawn(move || {
-                    let mut a = Rng32::new(seed as u32);
-                    let mut b = Rng64::new(seed);
-                    a.seek(at as u32);
-                    b.seek(at);
+                    let mut a = Rng32::from_position(seed, at);
+                    let mut b = Rng64::from_position(seed, at);
                     a.fill(short);
                     b.fill(long);
                     let end = first.wrapping_add(hi);
-                    assert_eq!(a.position(), end as u32);
+                    assert_eq!(a.position(), end);
                     assert_eq!(b.position(), end);
                 });
             }
@@ -66,7 +67,7 @@ fn replay(count: usize, workers: u32, first: u64, seed: u64) {
     });
     for i in 0..count {
         let p = first.wrapping_add(i as u64);
-        assert_eq!(a[i], noise32(p as u32, seed as u32));
+        assert_eq!(a[i], noise32(p, seed));
         assert_eq!(b[i], noise64(p, seed));
     }
 }
@@ -82,6 +83,7 @@ fn main() {
     for workers in [1u32, 2, 3, 7, 16] {
         replay(0, workers, 0, 0);
         replay(3, workers, 0, 42);
+        replay(4099, workers, (1 << 32) - 19, 1 << 63);
         replay(65537, workers, u64::MAX - 12345, 0xfedc_ba98_7654_3210);
     }
     println!("position,seed,u32,f32_bits,u64,f64_bits");

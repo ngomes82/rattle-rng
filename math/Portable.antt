@@ -1,0 +1,142 @@
+-- Carry arithmetic for the implementation that has only 32-bit operations.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use
+    bit_xor-div-two-pow, bit_xor-mod-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_comm,
+    mul-two-pow-bit_xor
+from native.Nat use mod-lt, mul-le-mul
+from RngMath.Spec use add, fold_bits, mix32, mul, noise32, start
+from RngMath.Replay use advance, advance_start
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Pair : Type 0
+Pair = ℕ × ℕ
+abbrev m : ℕ
+m = 2 ^ 32
+abbrev half : ℕ
+half = 2 ^ 16
+
+abbrev pub parts : ℕ → Pair
+parts n = (n % m, n / m)
+
+same : {a b : Pair} → a.0 ≡ b.0 → a.1 ≡ b.1 → a ≡ b
+same {a} {b} low high = ap (λ x. (x, a.1)) low ∙ ap (λ y. (b.0, y)) high
+
+abbrev plus : Pair → Pair → Pair
+plus a b = ((a.0 + b.0) % m, (a.1 + b.1 + (a.0 + b.0) / m) % m)
+
+plus_ok : (x y : ℕ) → plus (parts x) (parts y) ≡ parts (add (2 ^ 64) y x)
+plus_ok x y = same omega omega
+
+-- Split both factors into 16-bit halves. The bounds on t and u appear below.
+abbrev mul_high : ℕ → ℕ → ℕ
+mul_high a b =
+  let al = a % half in
+  let ah = a / half in
+  let bl = b % half in
+  let bh = b / half in
+  let t = ah * bl + (al * bl) / half in
+  let u = al * bh + t % half in
+  ah * bh + t / half + u / half
+
+abbrev times : Pair → Pair → Pair
+times a b = (a.0 * b.0 % m, (mul_high a.0 b.0 + a.0 * b.1 + a.1 * b.0) % m)
+
+-- Checking each fixed multiplier keeps the goals linear in x.
+gamma_ok : (x : ℕ) → times (parts x) (0x7f4a7c15, 0x9e3779b9) ≡
+  parts (mul (2 ^ 64) 0x9e3779b97f4a7c15 x)
+gamma_ok x = same omega omega
+
+first_ok : (x : ℕ) → times (parts x) (0x799705f5, 0x62a9d9ed) ≡
+  parts (mul (2 ^ 64) 0x62a9d9ed799705f5 x)
+first_ok x = same omega omega
+
+second_ok : (x : ℕ) → times (parts x) (0xc88c35b3, 0xcb24d0a5) ≡
+  parts (mul (2 ^ 64) 0xcb24d0a5c88c35b3 x)
+second_ok x = same omega omega
+
+abbrev fold33 : Pair → Pair
+fold33 a = (bit_xor a.0 (a.1 / 2), a.1)
+
+abbrev fold28 : Pair → Pair
+fold28 a = (bit_xor (bit_xor a.0 (a.0 / 2 ^ 28)) (a.1 * 16 % m), bit_xor a.1 (a.1 / 2 ^ 28))
+
+fold33_ok : (x : ℕ) → x < 2 ^ 64 → fold33 (parts x) ≡ parts (fold_bits 33 x)
+fold33_ok x h = same
+  (ap (bit_xor (x % m)) omega ∙ sym (bit_xor-mod-two-pow 32 x (x / 2 ^ 33)))
+  (sym (bit_xor-zero (x / m)) ∙ ap (bit_xor (x / m)) omega ∙ sym (bit_xor-div-two-pow 32 x (x / 2 ^ 33)))
+
+-- The low word of a right shift by 28 joins 4 low-word bits to 28 high-word bits.
+join28 : (x : ℕ) → bit_xor (x % m / 2 ^ 28) (x / m * 16 % m) ≡ x / 2 ^ 28 % m
+join28 x =
+  let a = x / m % 2 ^ 28 in
+  let b = x % m / 2 ^ 28 in
+  bit_xor_comm b (x / m * 16 % m)
+  ∙ ap (λ c. bit_xor c b) (let e : x / m * 16 % m ≡ a * 2 ^ 4 = omega in e)
+  ∙ mul-two-pow-bit_xor 4 a b omega ∙ omega
+
+fold28_ok : (x : ℕ) → fold28 (parts x) ≡ parts (fold_bits 28 x)
+fold28_ok x = same
+  (bit_xor_assoc (x % m) (x % m / 2 ^ 28) (x / m * 16 % m)
+   ∙ ap (bit_xor (x % m)) (join28 x) ∙ sym (bit_xor-mod-two-pow 32 x (x / 2 ^ 28)))
+  (ap (bit_xor (x / m)) omega ∙ sym (bit_xor-div-two-pow 32 x (x / 2 ^ 28)))
+
+abbrev pub start_pair : Pair → Pair → Pair
+start_pair p s = plus s (times (plus p (1, 0)) (0x7f4a7c15, 0x9e3779b9))
+
+start_ok : (p s : ℕ) → start_pair (parts p) (parts s) ≡ parts (start p s)
+start_ok p s =
+  let a = add (2 ^ 64) 1 p in
+  let b = mul (2 ^ 64) 0x9e3779b97f4a7c15 a in
+  ap (plus (parts s)) (ap (λ x. times x (0x7f4a7c15, 0x9e3779b9)) (plus_ok p 1) ∙ gamma_ok a)
+  ∙ plus_ok s b ∙ ap parts omega
+
+abbrev pub mix_pair : Pair → ℕ
+mix_pair a =
+  let x = times (fold33 a) (0x799705f5, 0x62a9d9ed) in
+  (times (fold28 x) (0xc88c35b3, 0xcb24d0a5)).1
+
+mix_ok : (x : ℕ) → x < 2 ^ 64 → mix_pair (parts x) ≡ mix32 x
+mix_ok x h =
+  let a = mul (2 ^ 64) 0x62a9d9ed799705f5 (fold_bits 33 x) in
+  let e = ap (λ w. times w (0x799705f5, 0x62a9d9ed)) (fold33_ok x h) ∙ first_ok (fold_bits 33 x) in
+  ap (λ w. w.1) (ap (λ w. times w (0xc88c35b3, 0xcb24d0a5))
+    (ap fold28 e ∙ fold28_ok a) ∙ second_ok (fold_bits 28 a))
+
+-- Agreement for an arbitrary seed and position, including wraparound.
+pub portable32 : (p s : ℕ) → mix_pair (start_pair (parts p) (parts s)) ≡ noise32 p s
+portable32 p s =
+  ap mix_pair (start_ok p s) ∙ mix_ok (start p s) (mod-lt _ omega)
+
+-- Bounds on the unwrapped t, u and high half in mul_high.
+partial : (a b : ℕ) → a < half → b < half → a * b ≤ 65535 * 65535
+partial a b ha hb = mul-le-mul {n₂ = 65535} {m₂ = 65535} omega omega
+
+pub carry_bounds : (a b : ℕ) → a < m → b < m →
+  let t = a / half * (b % half) + (a % half * (b % half)) / half in
+  let u = a % half * (b / half) + t % half in
+  (t < m) × (u < m) × (mul_high a b < m)
+carry_bounds a b ha hb =
+  let ll = partial (a % half) (b % half) omega omega in
+  let lh = partial (a % half) (b / half) omega omega in
+  let hl = partial (a / half) (b % half) omega omega in
+  let hh = partial (a / half) (b / half) omega omega in
+  (omega (ll, hl), omega lh, omega (ll, hl, lh, hh))
+
+-- The portable block loop increments a pair once per emitted word.
+pub step_pair : ℕ → Pair → Pair
+step_pair zero w = w
+step_pair (suc n) w = plus (step_pair n w) (0x7f4a7c15, 0x9e3779b9)
+
+step_ok : (n x : ℕ) → step_pair n (parts x) ≡ parts (advance (2 ^ 64) 0x9e3779b97f4a7c15 n x)
+unfolding step_pair advance
+step_ok zero x = refl
+step_ok (suc n) x =
+  ap (λ w. plus w (0x7f4a7c15, 0x9e3779b9)) (step_ok n x)
+  ∙ plus_ok (advance (2 ^ 64) 0x9e3779b97f4a7c15 n x) 0x9e3779b97f4a7c15
+
+pub portable_fill : (p s i : ℕ) →
+  mix_pair (step_pair i (start_pair (parts p) (parts s))) ≡ noise32 ((p + i) % 2 ^ 64) s
+portable_fill p s i =
+  let k = (p + i) % 2 ^ 64 in
+  ap mix_pair (ap (step_pair i) (start_ok p s) ∙ step_ok i (start p s) ∙ ap parts (advance_start p s i))
+  ∙ mix_ok (start k s) (mod-lt _ omega)

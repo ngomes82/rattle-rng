@@ -3,4 +3,5 @@
 pub mod Spec
 pub mod Permutation
 pub mod Replay
+pub mod Portable
 pub mod Partition

@@ -2,50 +2,41 @@
 //! Positions come first. Every input bit pattern is valid, including zero.
 //! Use Rng32 and Rng64 for sequential draws, or address each word directly.
 
+pub mod portable32;
 mod samples;
 mod stream;
 pub use samples::{fill32, fill64, partition, sample_f32, sample_f64, unit_f32, unit_f64};
 pub use stream::{Rng32, Rng64};
 
-// SquirrelNoise5, Squirrel Eiserloh (CC BY 3.0 US). Ported to explicit
-// wrapping arithmetic and split into address and output steps. See NOTICE.md.
+// Both output widths advance the same Weyl sequence before mixing.
+// Index zero is the first draw from a cursor initialized with seed.
 #[inline]
 #[total]
-fn start32(position: u32, seed: u32) -> u32
-    ensures { result ≡ specs.start32 position seed }
-{
-    position.wrapping_mul(0xd2a8_0a3f).wrapping_add(seed)
-}
-
-#[inline]
-#[total]
-fn mix32(x: u32) -> u32
-    ensures { result ≡ specs.mix32 x }
-{
-    let a = (x ^ (x >> 9)).wrapping_add(0xa884_f197);
-    let b = (a ^ (a >> 11)).wrapping_mul(0x6c73_6f4b);
-    let c = (b ^ (b >> 13)).wrapping_add(0xb79f_3abb);
-    let d = (c ^ (c >> 15)).wrapping_mul(0x1b56_c4f5);
-    d ^ (d >> 17)
-}
-
-/// SquirrelNoise5. Pass the bit pattern of a signed C++ position as u32.
-#[inline]
-#[total]
-pub fn noise32(position: u32, seed: u32) -> u32
-    ensures { result ≡ specs.noise32 position seed }
-{
-    mix32(start32(position, seed))
-}
-
-// Fixed-increment SplitMix64, Sebastiano Vigna. The original increments
-// before mixing. Position zero therefore uses seed + gamma, not seed.
-#[inline]
-#[total]
-fn start64(position: u64, seed: u64) -> u64
-    ensures { result ≡ specs.start64 position seed }
+fn start(position: u64, seed: u64) -> u64
+    ensures { result ≡ specs.start position seed }
 {
     position.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(seed)
+}
+
+// The JDK SplittableRandom.nextInt() mixer. Keep the upper 32 bits
+// after the second multiplication. This has its own constants and shifts.
+#[inline]
+#[total]
+fn mix32(x: u64) -> u32
+    ensures { result ≡ specs.mix32 x }
+{
+    let a = (x ^ (x >> 33)).wrapping_mul(0x62a9_d9ed_7997_05f5);
+    let b = (a ^ (a >> 28)).wrapping_mul(0xcb24_d0a5_c88c_35b3);
+    (b >> 32) as u32
+}
+
+/// The raw bits of draw position + 1 from a seeded SplitMix32 stream.
+#[inline]
+#[total]
+pub fn noise32(position: u64, seed: u64) -> u32
+    ensures { result ≡ specs.noise32 position seed }
+{
+    mix32(start(position, seed))
 }
 
 #[inline]
@@ -64,22 +55,14 @@ fn mix64(x: u64) -> u64
 pub fn noise64(position: u64, seed: u64) -> u64
     ensures { result ≡ specs.noise64 position seed }
 {
-    mix64(start64(position, seed))
+    mix64(start(position, seed))
 }
 
 // Cursor positions always designate the next word. Skipping is independent
 // of the mixer and takes one wrapping add, even across the cycle boundary.
 #[inline]
 #[total]
-fn skip32(position: &mut u32, count: u32)
-    ensures { position.new ≡ (position.old + count) % 2 ^ 32 }
-{
-    *position = (*position).wrapping_add(count);
-}
-
-#[inline]
-#[total]
-fn skip64(position: &mut u64, count: u64)
+fn skip(position: &mut u64, count: u64)
     ensures { position.new ≡ (position.old + count) % 2 ^ 64 }
 {
     *position = (*position).wrapping_add(count);
@@ -87,12 +70,12 @@ fn skip64(position: &mut u64, count: u64)
 
 #[inline]
 #[total]
-fn draw32(position: &mut u32, seed: u32) -> u32
+fn draw32(position: &mut u64, seed: u64) -> u32
     ensures value { result ≡ specs.noise32 position.old seed }
-    ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 32 }
+    ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 64 }
 {
     let word = noise32(*position, seed);
-    skip32(position, 1);
+    skip(position, 1);
     word
 }
 
@@ -103,7 +86,7 @@ fn draw64(position: &mut u64, seed: u64) -> u64
     ensures advanced { position.new ≡ (position.old + 1) % 2 ^ 64 }
 {
     let word = noise64(*position, seed);
-    skip64(position, 1);
+    skip(position, 1);
     word
 }
 
