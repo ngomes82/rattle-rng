@@ -1,0 +1,99 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RATTLE_IMAGE: ghcr.io/ngomes82/rattle-toolchain:0.1
+
+jobs:
+  checks:
+    name: Reference and native checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify the release metadata
+        run: python3 -B scripts/release.py --check
+      - name: Compare the reference and native implementations with the vectors
+        run: python3 -B scripts/check.py --native
+
+  rattle:
+    name: Rattle proofs and replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull the pinned Rattle toolchain
+        run: docker pull "$RATTLE_IMAGE"
+      - name: Check the proofs and build the library with Rattle
+        run: docker compose run --rm rattle
+
+  release:
+    name: Publish the release
+    needs: [checks, rattle]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read the version from RELEASE.md
+        id: release
+        run: echo "version=$(python3 -B scripts/release.py --check)" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether the tag already exists
+        id: tag
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v$VERSION is already published; not releasing again." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the source archive and registry files
+        if: steps.tag.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python3 -B scripts/release.py --package dist \
+            --asset-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}"
+
+      - name: Create the GitHub release
+        if: steps.tag.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "v$VERSION" \
+            "dist/rattle-rng-$VERSION.tar.gz" \
+            "dist/rattle-rng-$VERSION.tar.gz.sha256" \
+            "dist/source.json" \
+            --title "rattle-rng $VERSION" \
+            --notes-file dist/notes.md \
+            --target "$GITHUB_SHA" \
+            "${prerelease[@]}"

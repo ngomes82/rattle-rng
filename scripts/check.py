@@ -106,7 +106,7 @@ def rattle(work, expected):
                     workspace.parent / "antt"], check=True)
     launcher = work / "run-replay"
     subprocess.run(["bazel", "--batch", "run", "--define=checked=off",
-                    f"--script_path={launcher}", "//rattle_rng/replay:replay"],
+                    f"--script_path={launcher}", "//rattle_rng:replay"],
                    cwd=workspace, check=True)
     replay("Rattle", ["bash", launcher], workspace, expected)
 

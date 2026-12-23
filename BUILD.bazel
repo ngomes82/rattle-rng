@@ -1,6 +1,19 @@
-load("//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
 
 rattle_library(
     name = "rattle_rng",
-    deps = ["//library/std"],
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
+
+# The threaded replay example lives in this package so that it resolves both
+# inside a Rattle checkout and when this repository is used as a module.
+rattle_binary(
+    name = "replay",
+    srcs = ["replay/src/main.rs"],
+    deps = [
+        ":rattle_rng",
+        "@rattle//library/std",
+    ],
+    root = "replay/src/main.rs",
 )

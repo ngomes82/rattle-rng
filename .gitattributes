@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# CI configuration is not part of the published module.
+.github export-ignore
+.github/** export-ignore

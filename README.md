@@ -18,7 +18,28 @@ Both cursors expose `seed()`, `stream()`, `position()`, `at(p)`, `seek(p)`, `ski
 
 ## Use the library
 
-Mount or copy this checkout to `rattle/rattle_rng` in the upstream workspace. Add `"//rattle_rng:rattle_rng"` to the consuming target's `deps`. The Git repository uses a hyphen and the Rattle crate uses an underscore.
+Add the [Rattle on Legs registry](https://rattle.onle.gs) to the consumer's `.bazelrc`, keeping the Bazel Central Registry for Bazel's own modules:
+
+```sh
+common --registry=https://rattle.onle.gs
+common --registry=https://bcr.bazel.build
+```
+
+Then depend on the module and add its target to the consuming target's `deps`:
+
+```starlark
+# MODULE.bazel
+bazel_dep(name = "rattle_rng", version = "0.1.0-preview.4")
+```
+
+```starlark
+# BUILD.bazel
+deps = ["@rattle_rng//:rattle_rng"]
+```
+
+`bazel_dep(name = "rattle")` in this module resolves the toolchain for the whole build, so consumers do not pin a commit themselves.
+
+For local development inside a Rattle checkout, mount or copy this checkout to `rattle/rattle_rng` in the upstream workspace and add `"//rattle_rng:rattle_rng"` to the consuming target's `deps`. The Git repository uses a hyphen and the Rattle crate uses an underscore.
 
 ```rust
 use rattle_rng::SplitMix;
@@ -133,3 +154,11 @@ Compose mounts the source and tests read-only. The container checks the Python r
 The Rust compatibility check removes only Rattle's contract and totality lines in a temporary copy. The standalone proofs check the mathematics. Runtime tests exercise the actual arithmetic bodies, conversions and scheduler. Statistical tests measure finite samples. Use these generators for simulation. Keep security-sensitive randomness separate.
 
 See [NOTICE.md](NOTICE.md) for sources and attribution.
+
+## Releases
+
+[RELEASE.md](RELEASE.md) is the version history, and its newest entry names the release that CI publishes. A push to `main` runs the Python reference vectors, the native Rust checks and the Rattle proof build in the pinned toolchain image. If `v<version>` does not exist yet, it then creates the tag and publishes the source archive, its checksum and the registry `source.json`. Releasing a new version means adding an entry to `RELEASE.md` and setting the same version in `MODULE.bazel`; pushing a version that is already tagged is a no-op.
+
+## Licence
+
+Released under the [MIT License](LICENSE).
