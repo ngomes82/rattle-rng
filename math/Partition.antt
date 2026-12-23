@@ -1,7 +1,8 @@
 -- The half-open slice owned by k is [cut n w k, cut n w (k+1)).
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Nat use
-    div-mul-le_self, le-div_iff_mul-le, le_trans, mul-div_cancel, mul-le-mul, mul-le-mul_left,
+    div-mul-le_self, div-lt_iff_lt-mul, le-div_iff_mul-le, le_trans, lt_of_le_of_lt,
+    mul-div_cancel, mul-le-mul, mul-le-mul_left, mul-lt-mul_of_pos_left,
     mul-zero, zero-div
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, ◌∙◌, ◌≡◌
@@ -44,3 +45,15 @@ product_fits n k small low =
   let bn : n ≤ (2 ^ 64 - 1) = omega in
   let bk : k ≤ (2 ^ 32 - 1) = omega in
   omega (mul-le-mul bn bk)
+
+-- No worker's endpoint exceeds `n`, so the `u128` product has a `u64` result.
+pub cut_le : (n w k : ℕ) → 0 < w → k ≤ w → cut n w k ≤ n
+cut_le n w k pos inside =
+  let h1 : n * k ≤ n * w = mul-le-mul_left n inside in
+  let h2 : w * n < w * (n + 1) = mul-lt-mul_of_pos_left (omega) pos in
+  let h3 : n * k < (n + 1) * w = omega (h1, h2) in
+  let h4 : cut n w k < n + 1 = (div-lt_iff_lt-mul pos).1 h3 in
+  omega h4
+
+pub cut_lt_two_pow : (n w k : ℕ) → n < 2 ^ 64 → 0 < w → k ≤ w → cut n w k < 2 ^ 64
+cut_lt_two_pow n w k small pos inside = lt_of_le_of_lt (cut_le n w k pos inside) small

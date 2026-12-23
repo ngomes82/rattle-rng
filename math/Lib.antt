@@ -5,3 +5,4 @@ pub mod Permutation
 pub mod Replay
 pub mod Portable
 pub mod Partition
+pub mod Split

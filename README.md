@@ -83,7 +83,7 @@ The standard cursors also work in the emulated i686 Rust compatibility build. Th
 
 The common mixer input at zero-based position `p` is `origin + (p + 1) * step` modulo 2⁶⁴. Let `G = 0x9e3779b97f4a7c15`.
 
-- **Split** — `SplitMix::new(seed)` sets `origin = mix64(seed + G)` and `step = mixGamma(seed + 2*G)`. The latter uses OpenJDK's odd-increment rule and bit-transition check. Seed zero starts with `ffab5127 f426956c 3477c71d` for SplitMix32.
+- **Split** — `SplitMix::new(seed)` sets `origin = mix64(seed + G)` and `step = mixGamma(seed + 2*G)`. The latter uses OpenJDK's odd-increment rule and bit-transition check. Seed zero starts with `ffab5127 f426956c 3477c71d` for SplitMix32. [math/Split.antt](math/Split.antt) proves the derived increment is odd, which is the condition for the counter to visit every 64-bit state, and proves the `seed + 2*G` address directly.
 - **Root** — `SplitMix::root(seed)` sets `origin = seed` and `step = G`. Seed zero starts with `30f139dd 62f7fae9 9ab5225b`. This path preserves fixed-increment reference sequences. The 32-bit root stream showed an excess of repeated 38-bit windows near seed zero in [Rabbit](tests/stats/README.md).
 
 Products wrap at 64 bits. Each pair `(k, m)` means `x = (x ^ (x >> k)) * m` with logical shifts.
@@ -124,11 +124,11 @@ Compose mounts the source and tests read-only. The container checks the Python r
 
 | Check | Preview results |
 | --- | --- |
-| Standalone AnTT | The [specification](specs/Lib.antt) covers counter arithmetic and both mixers. The [proofs](math/) cover counter replay and chunk offsets for any increment, skip composition, partition coverage, fixed-increment two-word arithmetic and full-cycle counts, grid bounds and 312 integer vector equalities. The split-vector checks take the derived step as an input. Key initialization is checked against Java. |
+| Standalone AnTT | The [specification](specs/Lib.antt) covers counter arithmetic and both mixers. The [proofs](math/) cover counter replay and chunk offsets for any increment, skip composition, partition coverage and endpoint bounds, fixed-increment two-word arithmetic and full-cycle counts, split-increment oddness, grid bounds and 312 integer vector equalities. The split-vector checks take the derived step as an input. Key initialization is checked against Java. |
 | Native compatibility | The x86-64 and emulated i686 runs match all 78 [vectors](tests/vectors.csv), including float bit patterns. The replay uses 1, 2, 3, 7 and 16 workers. |
 | Independent comparisons | OpenJDK 21 matches 1,048,576 records of `u32`, `u64`, `f32` and `f64` values per mode. C++20 independently matches the root records. |
 | Distribution checks | See the [statistical results and reproduction commands](tests/stats/README.md). |
-| Rattle | Bazel target analysis passed. Compiler verification of the implementation contracts and execution of the Rattle replay remain pending. |
+| Rattle | Bazel target analysis, compiler verification of the implementation contracts and two Rattle replay runs passed. |
 
 The Rust compatibility check removes only Rattle's contract and totality lines in a temporary copy. The standalone proofs check the mathematics. Runtime tests exercise the actual arithmetic bodies, conversions and scheduler. Statistical tests measure finite samples. Use these generators for simulation. Keep security-sensitive randomness separate.
 

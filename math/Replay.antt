@@ -17,7 +17,7 @@ walk m a s p (suc i) =
   ∙ mod-add-mod ((p + i) * a + s) m a
   ∙ ap (λ x. x % m) (omega (add-mul p i a, add-mul p (suc i) a, suc-mul i a))
 
-norm : (p s g : ℕ) → counter p s g ≡ ((p + 1) * g + s) % 2 ^ 64
+pub norm : (p s g : ℕ) → counter p s g ≡ ((p + 1) * g + s) % 2 ^ 64
 norm p s g =
   ap (add (2 ^ 64) s) (mod-mul-mod (p + 1) g (2 ^ 64))
   ∙ mod-add-mod ((p + 1) * g) (2 ^ 64) s
@@ -65,6 +65,7 @@ grid53 x h = omega
 
 -- A worker beginning at offset lo in a stream starting at base sees the
 -- reference word at global index i, whenever lo <= i. Both additions may wrap.
+-- These use the root increment; `counter_chunk` below covers any increment.
 pub chunk32 : (base lo i s : ℕ) → lo < i + 1 →
   mix32 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start ((base + lo) % 2 ^ 64) s))
     ≡ noise32 ((base + i) % 2 ^ 64) s
@@ -74,6 +75,26 @@ pub chunk64 : (base lo i s : ℕ) → lo < i + 1 →
   mix64 (advance (2 ^ 64) 0x9e3779b97f4a7c15 (i - lo) (start ((base + lo) % 2 ^ 64) s))
     ≡ noise64 ((base + i) % 2 ^ 64) s
 chunk64 base lo i s inside = ap mix64 (counter_chunk base lo i s 0x9e3779b97f4a7c15 inside)
+
+-- SplitMix::new chooses an odd increment, so chunks and batches replay for
+-- any split stream, not only the fixed-increment root.
+pub replay_any32 : (p s g i : ℕ) →
+  mix32 (advance (2 ^ 64) g i (counter p s g)) ≡ mix32 (counter ((p + i) % 2 ^ 64) s g)
+replay_any32 p s g i = ap mix32 (advance_counter p s g i)
+
+pub replay_any64 : (p s g i : ℕ) →
+  mix64 (advance (2 ^ 64) g i (counter p s g)) ≡ mix64 (counter ((p + i) % 2 ^ 64) s g)
+replay_any64 p s g i = ap mix64 (advance_counter p s g i)
+
+pub chunk_any32 : (base lo i s g : ℕ) → lo < i + 1 →
+  mix32 (advance (2 ^ 64) g (i - lo) (counter ((base + lo) % 2 ^ 64) s g))
+    ≡ mix32 (counter ((base + i) % 2 ^ 64) s g)
+chunk_any32 base lo i s g inside = ap mix32 (counter_chunk base lo i s g inside)
+
+pub chunk_any64 : (base lo i s g : ℕ) → lo < i + 1 →
+  mix64 (advance (2 ^ 64) g (i - lo) (counter ((base + lo) % 2 ^ 64) s g))
+    ≡ mix64 (counter ((base + i) % 2 ^ 64) s g)
+chunk_any64 base lo i s g inside = ap mix64 (counter_chunk base lo i s g inside)
 
 -- Saving a position and resuming with two skips must match a single skip,
 -- even when the count itself wraps. The cursor points to the next draw.

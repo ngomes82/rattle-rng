@@ -1,0 +1,75 @@
+-- The OpenJDK split construction's increment is always odd. The
+-- transition-count correction is an XOR with an even mask, so it preserves
+-- oddness whichever branch it takes. Oddness is the condition for the
+-- increment to generate a full cycle of 64-bit counter states.
+from Prim.Native.Nat use ℕ, bit_or, bit_xor, ◌%◌, ◌+◌, ◌*◌, ◌/◌, ◌^◌, ◌≤◌
+from native.Bits use
+    bit_or_step, bit_or-zero, bit_xor-mod-two-pow
+from native.Nat use mod-lt
+from std.Bool use Bool, cond
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+from RngMath.Spec use fold_bits, mul, noise64, start
+from RngMath.Replay use norm
+
+abbrev pub even_mask : ℕ
+even_mask = 0xaaaaaaaaaaaaaaaa
+
+-- The MurmurHash3 finalizer and `| 1` from SplittableRandom.mixGamma.
+abbrev pub gamma_step : ℕ → ℕ
+gamma_step x =
+  bit_or (fold_bits 33 (mul (2 ^ 64) 0xc4ceb9fe1a85ec53
+    (mul (2 ^ 64) 0xff51afd7ed558ccd (fold_bits 33 x)))) 1
+
+-- The low bit of `bit_or a 1` is one, whatever `a` is.
+pub bit_or-one-odd : (a : ℕ) → bit_or a 1 % 2 ≡ 1
+bit_or-one-odd a =
+  let h : a % 2 ≤ 1 = omega (mod-lt a {m = 2} omega) in
+  rw (bit_or_step a 1, bit_or-zero (a / 2), h) omega
+
+-- An even XOR leaves the low bit alone.
+pub xor-even-odd : (a : ℕ) → a % 2 ≡ 1 → bit_xor a even_mask % 2 ≡ 1
+xor-even-odd a h =
+  rw (bit_xor-mod-two-pow 1 a even_mask, h) omega
+
+pub gamma_step-odd : (x : ℕ) → gamma_step x % 2 ≡ 1
+gamma_step-odd x = bit_or-one-odd (fold_bits 33 (mul (2 ^ 64) 0xc4ceb9fe1a85ec53
+  (mul (2 ^ 64) 0xff51afd7ed558ccd (fold_bits 33 x))))
+
+-- `keep` is whether mixGamma keeps the step instead of applying the
+-- fewer-than-24-transitions correction.
+abbrev pub mix_gamma : ℕ → Bool → ℕ
+mix_gamma x keep = cond keep (gamma_step x) (bit_xor (gamma_step x) even_mask)
+
+pub mix_gamma-odd : (x : ℕ) (keep : Bool) → mix_gamma x keep % 2 ≡ 1
+mix_gamma-odd x std.Bool.false = xor-even-odd (gamma_step x) (gamma_step-odd x)
+mix_gamma-odd x std.Bool.true = gamma_step-odd x
+
+pub gamma_step-ne-zero : (x : ℕ) → gamma_step x ≢ 0
+gamma_step-ne-zero x e = omega (gamma_step-odd x, e)
+
+pub mix_gamma-ne-zero : (x : ℕ) (keep : Bool) → mix_gamma x keep ≢ 0
+mix_gamma-ne-zero x keep e = omega (mix_gamma-odd x keep, e)
+
+-- SplitMix::new derives `origin` and `step` from the seed. The step is odd,
+-- the condition for distinct addresses across a full counter cycle. `keep`
+-- is the JDK's correction decision; oddness does not depend on it.
+abbrev pub split_origin : ℕ → ℕ
+split_origin seed = noise64 0 seed
+
+abbrev pub split_step : ℕ → Bool → ℕ
+split_step seed keep = mix_gamma (start 1 seed) keep
+
+pub split_step-odd : (seed : ℕ) (keep : Bool) → split_step seed keep % 2 ≡ 1
+split_step-odd seed keep = mix_gamma-odd (start 1 seed) keep
+
+-- The fixed-increment permutation is `permutation64` in Permutation.antt. The
+-- analogous cancellation for an arbitrary odd increment is not proved here;
+-- these theorems establish the oddness that such a proof takes as its input.
+
+pub split_step-ne-zero : (seed : ℕ) (keep : Bool) → split_step seed keep ≢ 0
+split_step-ne-zero seed keep e = omega (split_step-odd seed keep, e)
+
+-- Index one starts at 2G + seed in the counter, before the modulo.
+pub split_start-one : (seed : ℕ) → start 1 seed ≡ (2 * 0x9e3779b97f4a7c15 + seed) % 2 ^ 64
+split_start-one seed = norm 1 seed 0x9e3779b97f4a7c15
