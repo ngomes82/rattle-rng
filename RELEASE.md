@@ -14,6 +14,8 @@ same version in `MODULE.bazel`; pushing that commit to `main` creates the
   reference vectors, the native Rust checks and the Rattle proof build pass.
 - Move the threaded replay example into the root package so that it builds both
   in a Rattle checkout and from the published module.
+- Document the consumer's pinned `git_override` for Rattle, since the toolchain
+  is not in a registry yet, and state that the generators are not for secrets.
 - Record this release history in `RELEASE.md`.
 
 ## 0.1.0-preview.3 - 2026-12-18

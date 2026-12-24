@@ -2,6 +2,8 @@
 
 Generate deterministic simulation data in [Rattle](https://github.com/anthropics/rattle). Give every worker the same world seed and a range of **global positions**. A lookup, a sequential cursor and a batch fill produce identical words at the same position. No shared RNG state or locks are required.
 
+> **Not for secrets.** This is a simulation generator, not a cryptographic one. Do not use it for keys, tokens, passwords or other secrets: SplitMix64 is reversible, so two consecutive `next_u64()` outputs are enough to recover the rest of the stream.
+
 For new simulations use `SplitMix::new(seed)`. It derives one starting value and one odd increment using OpenJDK's first `SplittableRandom.split()` operation. The initialization cost is paid once per stream. Both output widths use a 64-bit seed and a 64-bit position. The [portable kernel](#32-bit-arithmetic) uses only 32-bit integer operations.
 
 | Operation | SplitMix32 | SplitMix64 |
@@ -37,7 +39,18 @@ bazel_dep(name = "rattle_rng", version = "0.1.0-preview.4")
 deps = ["@rattle_rng//:rattle_rng"]
 ```
 
-`bazel_dep(name = "rattle")` in this module resolves the toolchain for the whole build, so consumers do not pin a commit themselves.
+`bazel_dep(name = "rattle")` in this module names the toolchain, but Rattle is not in a registry yet, so the consumer's `MODULE.bazel` has to pin it. The module's own dependency cannot supply a revision:
+
+```starlark
+bazel_dep(name = "rattle")
+
+git_override(
+    module_name = "rattle",
+    remote = "https://github.com/anthropics/rattle.git",
+    commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    strip_prefix = "rattle",
+)
+```
 
 For local development inside a Rattle checkout, mount or copy this checkout to `rattle/rattle_rng` in the upstream workspace and add `"//rattle_rng:rattle_rng"` to the consuming target's `deps`. The Git repository uses a hyphen and the Rattle crate uses an underscore.
 
@@ -151,7 +164,7 @@ Compose mounts the source and tests read-only. The container checks the Python r
 | Distribution checks | See the [statistical results and reproduction commands](tests/stats/README.md). |
 | Rattle | Bazel target analysis, compiler verification of the implementation contracts and two Rattle replay runs passed. |
 
-The Rust compatibility check removes only Rattle's contract and totality lines in a temporary copy. The standalone proofs check the mathematics. Runtime tests exercise the actual arithmetic bodies, conversions and scheduler. Statistical tests measure finite samples. Use these generators for simulation. Keep security-sensitive randomness separate.
+The Rust compatibility check removes only Rattle's contract and totality lines in a temporary copy. The standalone proofs check the mathematics. Runtime tests exercise the actual arithmetic bodies, conversions and scheduler. Statistical tests measure finite samples. Use these generators for simulation, not for secrets.
 
 See [NOTICE.md](NOTICE.md) for sources and attribution.
 
